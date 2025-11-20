@@ -11,12 +11,14 @@ pub enum State {
     Error {
         error: anyhow::Error,
     },
-    Browsing {
-        levels: Vec<LevelListItem>,
-        filtered_indices: Vec<usize>,
-        selected_index: Option<usize>,
-        filter: String,
-    },
+    Browsing(BrowsingState),
+}
+
+pub struct BrowsingState {
+    levels: Vec<LevelListItem>,
+    filtered_indices: Vec<usize>,
+    selected_index: Option<usize>,
+    filter: String,
 }
 
 impl State {
@@ -44,12 +46,13 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: crate::support::Extras) {
                 Ok(levels) => {
                     let filtered_indices = Vec::from_iter(0..levels.len());
                     let selected_index = filtered_indices.first().cloned();
-                    *state = State::Browsing {
+                    let browsing_state = BrowsingState {
                         levels,
                         filtered_indices,
                         selected_index,
                         filter: String::new(),
                     };
+                    *state = State::Browsing(browsing_state);
                 }
                 Err(err) => {
                     *state = State::Error {
@@ -61,18 +64,13 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: crate::support::Extras) {
         State::Error { error } => {
             error_display_with_headline(ui, "An error occurred while listing installed levels.", error);
         }
-        State::Browsing { .. } => build_browsing_ui(state, ui, ex),
+        State::Browsing(state) => {
+            build_browsing_ui(state, ui, ex);
+        }
     }
 }
 
-pub fn build_browsing_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras) {
-    let State::Browsing {
-        levels,
-        filtered_indices,
-        selected_index,
-        filter
-    } = state else { return };
-    
+pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: crate::support::Extras) {  
     let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
     let sidebar_width = ui.content_region_avail()[0] / 3.0 + unsafe { ui.style().item_spacing[0] };
     
@@ -85,19 +83,19 @@ pub fn build_browsing_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras
         let _hint_color_token = ui.push_style_color(StyleColor::TextDisabled, hint_color);
         
         ui.set_next_item_width(-sidebar_width);
-        if ui.input_text("##Level filter", filter)
+        if ui.input_text("##Level filter", &mut state.filter)
             .hint("Filter levels")
             .build()
         {
-            *filtered_indices = filter_levels(levels, &filter.to_lowercase());
-            if let Some(i) = selected_index
-                && !filtered_indices.contains(i)
+            state.filtered_indices = filter_levels(&state.levels, &state.filter.to_lowercase());
+            if let Some(ref i) = state.selected_index
+                && !state.filtered_indices.contains(i)
             {
-                selected_index.take();
+                state.selected_index.take();
             }
             
-            if selected_index.is_none() {
-                *selected_index = filtered_indices.first().cloned();
+            if state.selected_index.is_none() {
+                state.selected_index = state.filtered_indices.first().cloned();
             }
         }
     }
@@ -105,34 +103,34 @@ pub fn build_browsing_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras
     // Keyboard controls
     let mut scroll_to_selected = false;
     if ui.is_key_pressed(Key::DownArrow)
-        && let Some(item_index) = selected_index.as_mut()
-        && let Some(list_index) = filtered_indices.iter()
+        && let Some(item_index) = state.selected_index.as_mut()
+        && let Some(list_index) = state.filtered_indices.iter()
             .position(|i| i == item_index)
-        && let Some(new_index) = filtered_indices.get(list_index + 1)
+        && let Some(new_index) = state.filtered_indices.get(list_index + 1)
     {
         *item_index = *new_index;
         scroll_to_selected = true;
     }
     else if ui.is_key_pressed(Key::UpArrow)
-        && let Some(item_index) = selected_index.as_mut()
-        && let Some(list_index) = filtered_indices.iter()
+        && let Some(item_index) = state.selected_index.as_mut()
+        && let Some(list_index) = state.filtered_indices.iter()
             .position(|i| i == item_index)
         && list_index > 0
-        && let Some(new_index) = filtered_indices.get(list_index - 1)
+        && let Some(new_index) = state.filtered_indices.get(list_index - 1)
     {
         *item_index = *new_index;
         scroll_to_selected = true;
     }
     else if ui.is_key_pressed(Key::Home)
-        && let Some(item_index) = selected_index.as_mut()
-        && let Some(new_index) = filtered_indices.first()
+        && let Some(item_index) = state.selected_index.as_mut()
+        && let Some(new_index) = state.filtered_indices.first()
     {
         *item_index = *new_index;
         scroll_to_selected = true;
     }
     else if ui.is_key_pressed(Key::End)
-        && let Some(item_index) = selected_index.as_mut()
-        && let Some(new_index) = filtered_indices.last()
+        && let Some(item_index) = state.selected_index.as_mut()
+        && let Some(new_index) = state.filtered_indices.last()
     {
         *item_index = *new_index;
         scroll_to_selected = true;
@@ -159,43 +157,43 @@ pub fn build_browsing_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras
                 && specs.should_sort()
                 && let Some(spec) = specs.specs().iter().next()
             {
-                let prev_selection = selected_index
-                    .and_then(|ref i| levels.get(*i))
+                let prev_selection = state.selected_index
+                    .and_then(|ref i| state.levels.get(*i))
                     .map(|level| level.display_name.clone());
                 
                 // Sort levels
                 match (spec.column_idx(), spec.sort_direction()) {
                     (1, Some(TableSortDirection::Descending)) =>
-                        levels.sort_by(|a, b| {
+                        state.levels.sort_by(|a, b| {
                             b.screen_count.cmp(&a.screen_count)
                         }),
                     (1, _) =>
-                        levels.sort_by(|a, b| {
+                        state.levels.sort_by(|a, b| {
                             a.screen_count.cmp(&b.screen_count)
                         }),
                     (_, Some(TableSortDirection::Descending)) =>
-                        levels.sort_by(|a, b| {
+                        state.levels.sort_by(|a, b| {
                             b.search_name.cmp(&a.search_name)
                         }),
                     (_, _) =>
-                        levels.sort_by(|a, b| {
+                        state.levels.sort_by(|a, b| {
                             a.search_name.cmp(&b.search_name)
                         }),
                 };
                 
                 // Restore previous selection, if any
                 if let Some(display_name) = prev_selection {
-                    *selected_index = levels.iter()
+                    state.selected_index = state.levels.iter()
                         .position(|level| level.display_name == display_name);
                 }
                 
                 // Reapply filter
-                *filtered_indices = filter_levels(levels, &filter.to_lowercase());
+                state.filtered_indices = filter_levels(&state.levels, &state.filter.to_lowercase());
             }
             
-            for i in filtered_indices.iter() {
-                let level = &levels[*i];
-                let is_selected = *selected_index == Some(*i);
+            for i in &state.filtered_indices {
+                let level = &state.levels[*i];
+                let is_selected = state.selected_index == Some(*i);
                 
                 if is_selected && scroll_to_selected {
                     ui.set_scroll_here_y();
@@ -208,7 +206,7 @@ pub fn build_browsing_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras
                     .flags(SelectableFlags::SPAN_ALL_COLUMNS)
                     .build()
                 {
-                    selected_index.replace(*i);
+                    state.selected_index.replace(*i);
                 }
                 
                 ui.table_set_column_index(1);
@@ -226,29 +224,29 @@ pub fn build_browsing_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras
         let button_size = [-1.0, 0.0];
         
         if ui.button_with_size("Count every level", button_size) {
-            for level in levels.iter_mut() {
+            for level in &mut state.levels {
                 count_screens(level);
             }
         }
         
         if ui.button_with_size("Count filtered only", button_size) {
-            for i in filtered_indices {
-                let level = &mut levels[*i];
+            for i in &state.filtered_indices {
+                let level = &mut state.levels[*i];
                 count_screens(level);
             }
         }
         
         {
-            let _disabled = ui.begin_disabled(selected_index.is_none());
+            let _disabled = ui.begin_disabled(state.selected_index.is_none());
             if ui.button_with_size("Count selected only", button_size)
-                && let Some(level) = selected_index.as_ref().and_then(|i| levels.get_mut(*i))
+                && let Some(level) = state.selected_index.as_ref().and_then(|i| state.levels.get_mut(*i))
             {
                 count_screens(level);
             }
         }
         
-        if let Some(err) = selected_index
-            .and_then(|ref i| levels.get(*i))
+        if let Some(err) = state.selected_index
+            .and_then(|ref i| state.levels.get(*i))
             .and_then(|level| level.error.as_ref())
         {
             error_display_with_headline(ui, "An error occurred while counting the screens in this level:", err);
