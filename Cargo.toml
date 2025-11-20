@@ -1,0 +1,19 @@
+[package]
+name = "screen_counter"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.100"
+byteorder-lite = "0.1.0"
+env_logger = "0.11.8"
+image = "0.25.8"
+imgui = { version = "0.12.0", features = ["tables-api"] }
+imgui-sdl2-support = "0.13.0"
+imgui-wgpu = { git = "https://github.com/CrushedPixel/imgui-wgpu-rs/", branch = "idx-offset" }
+libks = { path = "../libks/libks", features = ["fractional-coords"] }
+mint = "0.5.9"
+pollster = "0.4.0"
+raw-window-handle = "0.6.2"
+sdl2 = { version = "0.37.0", features = ["raw-window-handle", "bundled", "static-link"] }
+wgpu = "25.0.0"
