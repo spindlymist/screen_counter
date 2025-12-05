@@ -1,8 +1,9 @@
 use std::{fs, path::{Path, PathBuf}};
 
+use imgui_app::imgui;
 use imgui::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableFlags, TableSortDirection, Ui};
 
-use crate::{analysis::{LevelMetrics, detailed_count_file, quick_count_file}, widgets::error_display_with_headline};
+use crate::{analysis::{LevelMetrics, detailed_count_file}, widgets::error_display_with_headline};
 
 pub enum State {
     Enumerating {
@@ -39,7 +40,7 @@ pub struct LevelListItem {
     error: Option<anyhow::Error>,
 }
 
-pub fn build_ui(state: &mut State, ui: &Ui, ex: crate::support::Extras) {
+pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
     match state {
         State::Enumerating { ks_path } => {
             let worlds_dir = ks_path.join("Worlds");
@@ -71,7 +72,7 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: crate::support::Extras) {
     }
 }
 
-pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: crate::support::Extras) {  
+pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Extras) {  
     let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
     let sidebar_width = ui.content_region_avail()[0] / 3.0 + unsafe { ui.style().item_spacing[0] };
     

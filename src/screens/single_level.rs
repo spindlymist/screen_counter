@@ -1,10 +1,11 @@
 use std::{ffi::OsString, fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::PathBuf};
 
 use anyhow::Result;
+use imgui_app::imgui;
 use imgui::{TableColumnFlags, TableColumnSetup, TableFlags, Ui};
-use libks::map_bin::{parse_map_file, parse_map_gzipped};
+use libks::map_bin::parse_map_gzipped;
 
-use crate::{analysis::{LevelMetrics, detailed_count_file, detailed_count_screen_data}, imgui_ext::ImguiExt, widgets::{error_display_with_headline, text_centered}};
+use crate::{analysis::{LevelMetrics, detailed_count_file, detailed_count_screen_data}, widgets::{error_display_with_headline, text_centered}};
 
 pub enum State {
     Processing {
@@ -40,7 +41,7 @@ impl State {
     }
 }
 
-pub fn build_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras) {
+pub fn build_ui(state: &mut State, ui: &Ui, _ex: imgui_app::Extras) {
     let _window = ui.child_window("Rage")
         .always_auto_resize(true)
         .begin();

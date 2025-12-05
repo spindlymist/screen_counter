@@ -207,23 +207,6 @@ pub const BANK12: [ObjectKind; BANK12_LEN as usize] = [
     ObjectKind::Other, // 12-21
 ];
 
-pub const BANK10: [ObjectKind; BANK10_LEN as usize] = [
-    ObjectKind::None, // 10-0
-    ObjectKind::Harmful, // 10-1
-    ObjectKind::Harmful, // 10-2
-    ObjectKind::Harmful, // 10-3
-    ObjectKind::Harmful, // 10-4
-    ObjectKind::Harmful, // 10-5
-    ObjectKind::Harmful, // 10-6
-    ObjectKind::Harmful, // 10-7
-    ObjectKind::Harmful, // 10-8
-    ObjectKind::Other, // 10-9
-    ObjectKind::Other, // 10-10
-    ObjectKind::Other, // 10-11
-    ObjectKind::Other, // 10-12
-    ObjectKind::Other, // 10-13
-];
-
 pub const BANK14: [ObjectKind; BANK14_LEN as usize] = [
     ObjectKind::None, // 14-0
     ObjectKind::Harmful, // 14-1

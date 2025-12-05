@@ -1,8 +1,6 @@
 // #![windows_subsystem = "windows"]
 
-mod support;
 mod widgets;
-mod imgui_ext;
 mod screens {
     pub mod level_list;
     pub mod single_level;
@@ -14,10 +12,10 @@ mod bank_data;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use imgui_app::{imgui, platform_init, imgui_init, renderer_init, run};
 use imgui::{Condition, StyleVar};
 
 use libks::editions::is_ks_dir;
-use support::{platform_init, imgui_init, renderer_init, run};
 use screens::*;
 
 struct App {

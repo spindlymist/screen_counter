@@ -1,3 +1,4 @@
+use imgui_app::imgui;
 use imgui::Ui;
 
 pub fn text_centered<S: AsRef<str>>(ui: &Ui, text: S) {
