@@ -1,10 +1,10 @@
 use std::{ffi::OsString, fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::PathBuf};
 
 use anyhow::Result;
-use imgui::Ui;
+use imgui::{TableColumnFlags, TableColumnSetup, TableFlags, Ui};
 use libks::map_bin::{parse_map_file, parse_map_gzipped};
 
-use crate::{imgui_ext::ImguiExt, widgets::{error_display_with_headline, text_centered}};
+use crate::{analysis::{LevelMetrics, detailed_count_file, detailed_count_screen_data}, imgui_ext::ImguiExt, widgets::{error_display_with_headline, text_centered}};
 
 pub enum State {
     Processing {
@@ -16,7 +16,7 @@ pub enum State {
     },
     Report {
         file_name: String,
-        count: usize,
+        metrics: LevelMetrics,
     },
 }
 
@@ -47,10 +47,10 @@ pub fn build_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras) {
     match state {
         State::Processing { source } => {
             match count_screens(source) {
-                Ok(count) => {
+                Ok(metrics) => {
                     *state = State::Report {
                         file_name: source.file_name(),
-                        count,
+                        metrics,
                     };
                 }
                 Err(err) => {
@@ -65,24 +65,65 @@ pub fn build_ui(state: &mut State, ui: &Ui, _ex: crate::support::Extras) {
             ui.text(file_name);
             error_display_with_headline(ui, "An error occurred while processing the file:", error);
         }
-        State::Report { file_name, count } => {
-            let text_height = ui.text_line_height() * 2.0 + unsafe { ui.style().item_spacing[1] };
-            let avail_height = ui.content_region_avail()[1];
-            let text_y = f32::max(0.0, (avail_height - text_height) / 2.0);
-            ui.move_cursor_down(text_y);
+        State::Report { file_name, metrics } => {
             text_centered(ui, file_name);
-            text_centered(ui, format!("{count} screens"));
-            
+            const N_COLS: usize = 3;
+            let outer_size = [-1.0, 0.0];
+            let flags = TableFlags::SIZING_FIXED_FIT | TableFlags::BORDERS;
+            if let Some(_table) = ui.begin_table_with_sizing("##MetricsTable", N_COLS, flags, outer_size, 0.0) {
+                ui.table_setup_column("Category");
+                ui.table_setup_column_with(TableColumnSetup {
+                    name: "Count",
+                    flags: TableColumnFlags::WIDTH_STRETCH,
+                    init_width_or_weight: 0.0,
+                    user_id: ui.new_id_int(0),
+                });
+                ui.table_setup_column_with(TableColumnSetup {
+                    name: "%",
+                    flags: TableColumnFlags::WIDTH_STRETCH,
+                    init_width_or_weight: 0.0,
+                    user_id: ui.new_id_int(0),
+                });
+                ui.table_headers_row();
+                
+                ui.table_next_column();
+                ui.text("Total");
+                ui.table_next_column();
+                ui.text(metrics.n_screens.to_string());
+                ui.table_next_column();
+                ui.text("-");
+                
+                ui.table_next_column();
+                ui.text("Unique");
+                ui.table_next_column();
+                ui.text(metrics.n_unique.to_string());
+                ui.table_next_column();
+                ui.text(format!("{:.1}%", (metrics.n_unique as f32 / metrics.n_screens as f32) * 100.0));
+                
+                ui.table_next_column();
+                ui.text("Empty");
+                ui.table_next_column();
+                ui.text(metrics.n_empty.to_string());
+                ui.table_next_column();
+                ui.text(format!("{:.1}%", (metrics.n_empty as f32 / metrics.n_screens as f32) * 100.0));
+                
+                ui.table_next_column();
+                ui.text("No gameplay");
+                ui.table_next_column();
+                ui.text(metrics.n_no_gameplay.to_string());
+                ui.table_next_column();
+                ui.text(format!("{:.1}%", (metrics.n_no_gameplay as f32 / metrics.n_screens as f32) * 100.0));
+            }
         }
     }
 }
 
-fn count_screens(source: &Source) -> Result<usize> {
+fn count_screens(source: &Source) -> Result<LevelMetrics> {
     match source {
         Source::MapBin(path) => {
-            let screens = parse_map_file(path)?;
-            Ok(screens.len())
-        },
+            let metrics = detailed_count_file(&path)?;
+            Ok(metrics)
+        }
         Source::KnyttBin(path) => {
             let headers = libks::knytt_bin::parse_headers(&path)?;
             let Some(header) = headers.iter()
@@ -105,7 +146,8 @@ fn count_screens(source: &Source) -> Result<usize> {
             };
             
             let (screens, _warnings) = parse_map_gzipped(contents.as_slice())?;
-            Ok(screens.len())
+            let metrics = detailed_count_screen_data(&screens);
+            Ok(metrics)
         }
     }
 }

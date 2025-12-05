@@ -2,7 +2,7 @@ use std::{fs, path::{Path, PathBuf}};
 
 use imgui::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableFlags, TableSortDirection, Ui};
 
-use crate::widgets::error_display_with_headline;
+use crate::{analysis::{LevelMetrics, detailed_count_file, quick_count_file}, widgets::error_display_with_headline};
 
 pub enum State {
     Enumerating {
@@ -33,6 +33,7 @@ pub struct LevelListItem {
     abs_path: PathBuf,
     display_name: String,
     search_name: String,
+    metrics: Option<LevelMetrics>,
     screen_count: Option<usize>,
     display_count: String,
     error: Option<anyhow::Error>,
@@ -245,6 +246,59 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: crate::support
             }
         }
         
+        if let Some(metrics) = state.selected_index
+            .and_then(|ref i| state.levels.get(*i))
+            .and_then(|level| level.metrics.as_ref())
+        {
+            const N_COLS: usize = 3;
+            let outer_size = [-1.0, 0.0];
+            let flags = TableFlags::SIZING_FIXED_FIT | TableFlags::BORDERS;
+            if let Some(_table) = ui.begin_table_with_sizing("##MetricsTable", N_COLS, flags, outer_size, 0.0) {
+                ui.table_setup_column("Category");
+                ui.table_setup_column_with(TableColumnSetup {
+                    name: "Count",
+                    flags: TableColumnFlags::WIDTH_STRETCH,
+                    init_width_or_weight: 0.0,
+                    user_id: ui.new_id_int(0),
+                });
+                ui.table_setup_column_with(TableColumnSetup {
+                    name: "%",
+                    flags: TableColumnFlags::WIDTH_STRETCH,
+                    init_width_or_weight: 0.0,
+                    user_id: ui.new_id_int(0),
+                });
+                ui.table_headers_row();
+                
+                ui.table_next_column();
+                ui.text("Total");
+                ui.table_next_column();
+                ui.text(metrics.n_screens.to_string());
+                ui.table_next_column();
+                ui.text("-");
+                
+                ui.table_next_column();
+                ui.text("Unique");
+                ui.table_next_column();
+                ui.text(metrics.n_unique.to_string());
+                ui.table_next_column();
+                ui.text(format!("{:.1}%", (metrics.n_unique as f32 / metrics.n_screens as f32) * 100.0));
+                
+                ui.table_next_column();
+                ui.text("Empty");
+                ui.table_next_column();
+                ui.text(metrics.n_empty.to_string());
+                ui.table_next_column();
+                ui.text(format!("{:.1}%", (metrics.n_empty as f32 / metrics.n_screens as f32) * 100.0));
+                
+                ui.table_next_column();
+                ui.text("No gameplay");
+                ui.table_next_column();
+                ui.text(metrics.n_no_gameplay.to_string());
+                ui.table_next_column();
+                ui.text(format!("{:.1}%", (metrics.n_no_gameplay as f32 / metrics.n_screens as f32) * 100.0));
+            }
+        }
+        
         if let Some(err) = state.selected_index
             .and_then(|ref i| state.levels.get(*i))
             .and_then(|level| level.error.as_ref())
@@ -255,10 +309,11 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: crate::support
 }
 
 fn count_screens(level: &mut LevelListItem) {
-    match libks::map_bin::parse_map_file(level.abs_path.join("Map.bin")) {
-        Ok(screens) => {
-            level.screen_count = Some(screens.len());
-            level.display_count = screens.len().to_string();
+    match detailed_count_file(&level.abs_path.join("Map.bin")) {
+        Ok(metrics) => {
+            level.screen_count = Some(metrics.n_screens);
+            level.display_count = metrics.n_screens.to_string();
+            level.metrics = Some(metrics);
         }
         Err(err) => {
             level.error = Some(err.into());
@@ -289,6 +344,7 @@ fn list_levels(worlds_dir: &Path) -> anyhow::Result<Vec<LevelListItem>> {
             abs_path: std::path::absolute(level_path)?,
             search_name: level_name.to_lowercase(),
             display_name: level_name,
+            metrics: None,
             screen_count: None,
             display_count: String::new(),
             error: None,

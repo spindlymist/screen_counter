@@ -8,6 +8,8 @@ mod screens {
     pub mod single_level;
     pub mod startup;
 }
+mod analysis;
+mod bank_data;
 
 use std::path::{Path, PathBuf};
 
