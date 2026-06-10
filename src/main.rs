@@ -12,8 +12,8 @@ mod bank_data;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use imgui_app::{imgui, platform_init, imgui_init, renderer_init, run};
-use imgui::{Condition, StyleVar};
+use imgui_app::{dear_imgui_rs, imgui_init, platform_init, renderer_init, run};
+use dear_imgui_rs::{Condition, StyleVar, WindowFlags};
 
 use libks::editions::is_ks_dir;
 use screens::*;
@@ -39,19 +39,18 @@ fn main() -> Result<()> {
     run(imgui, |ui, ex| {
         let (width, height) = ex.window.size();
         let _window_padding = ui.push_style_var(StyleVar::WindowPadding([8.0, 8.0]));
-        let _window = ui.window("Main")
+        let _window_border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
+        ui.window("Main")
             .position([0.0, 0.0], Condition::Always)
             .size([width as f32, height as f32], Condition::Always)
-            .title_bar(false)
-            .movable(false)
-            .resizable(false)
-            .begin();
-        
-        match &mut app.screen {
-            Screen::Startup(state) => startup::build_ui(state, ui, ex),
-            Screen::LevelList(state) => level_list::build_ui(state, ui, ex),
-            Screen::SingleLevel(state) => single_level::build_ui(state, ui, ex),
-        }
+            .flags(WindowFlags::NO_TITLE_BAR | WindowFlags::NO_MOVE | WindowFlags::NO_RESIZE)
+        .build(|| {
+            match &mut app.screen {
+                Screen::Startup(state) => startup::build_ui(state, ui, ex),
+                Screen::LevelList(state) => level_list::build_ui(state, ui, ex),
+                Screen::SingleLevel(state) => single_level::build_ui(state, ui, ex),
+            }
+        });
     });
 
     Ok(())

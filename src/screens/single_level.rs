@@ -1,8 +1,7 @@
 use std::{ffi::OsString, fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::PathBuf};
 
 use anyhow::Result;
-use imgui_app::imgui;
-use imgui::{TableColumnFlags, TableColumnSetup, TableFlags, Ui};
+use imgui_app::dear_imgui_rs::{TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui};
 use libks::map_bin::parse_map_gzipped;
 
 use crate::{analysis::{LevelMetrics, detailed_count_file, detailed_count_screen_data}, widgets::{error_display_with_headline, text_centered}};
@@ -42,9 +41,9 @@ impl State {
 }
 
 pub fn build_ui(state: &mut State, ui: &Ui, _ex: imgui_app::Extras) {
-    let _window = ui.child_window("Rage")
-        .always_auto_resize(true)
-        .begin();
+    // let _window = ui.child_window("Rage")
+    //     .child_flags(ChildFlags::ALWAYS_AUTO_RESIZE)
+    //     .begin();
     match state {
         State::Processing { source } => {
             match count_screens(source) {
@@ -68,23 +67,26 @@ pub fn build_ui(state: &mut State, ui: &Ui, _ex: imgui_app::Extras) {
         }
         State::Report { file_name, metrics } => {
             text_centered(ui, file_name);
-            const N_COLS: usize = 3;
-            let outer_size = [-1.0, 0.0];
-            let flags = TableFlags::SIZING_FIXED_FIT | TableFlags::BORDERS;
-            if let Some(_table) = ui.begin_table_with_sizing("##MetricsTable", N_COLS, flags, outer_size, 0.0) {
-                ui.table_setup_column("Category");
-                ui.table_setup_column_with(TableColumnSetup {
+            ui.table("##MetricsTable")
+                .flags(TableFlags::BORDERS)
+                .sizing_policy(TableSizingPolicy::FixedFit)
+                .outer_size([-1.0, 0.0])
+                .column("Category").done()
+                .add_column(TableColumnSetup {
                     name: "Count",
-                    flags: TableColumnFlags::WIDTH_STRETCH,
-                    init_width_or_weight: 0.0,
-                    user_id: ui.new_id_int(0),
-                });
-                ui.table_setup_column_with(TableColumnSetup {
+                    flags: TableColumnFlags::empty(),
+                    width: Some(TableColumnWidth::Stretch(0.0)),
+                    indent: None,
+                    user_id: None,
+                })
+                .add_column(TableColumnSetup {
                     name: "%",
-                    flags: TableColumnFlags::WIDTH_STRETCH,
-                    init_width_or_weight: 0.0,
-                    user_id: ui.new_id_int(0),
-                });
+                    flags: TableColumnFlags::empty(),
+                    width: Some(TableColumnWidth::Stretch(0.0)),
+                    indent: None,
+                    user_id: None,
+                })
+            .build(|ui| {
                 ui.table_headers_row();
                 
                 ui.table_next_column();
@@ -114,7 +116,7 @@ pub fn build_ui(state: &mut State, ui: &Ui, _ex: imgui_app::Extras) {
                 ui.text(metrics.n_no_gameplay.to_string());
                 ui.table_next_column();
                 ui.text(format!("{:.1}%", (metrics.n_no_gameplay as f32 / metrics.n_screens as f32) * 100.0));
-            }
+            });
         }
     }
 }

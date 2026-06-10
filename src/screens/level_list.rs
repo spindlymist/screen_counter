@@ -1,7 +1,6 @@
 use std::{fs, path::{Path, PathBuf}};
 
-use imgui_app::imgui;
-use imgui::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableFlags, TableSortDirection, Ui};
+use imgui_app::dear_imgui_rs::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui, table::SortDirection};
 
 use crate::{analysis::{LevelMetrics, detailed_count_file}, widgets::error_display_with_headline};
 
@@ -74,7 +73,7 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
 
 pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Extras) {  
     let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
-    let sidebar_width = ui.content_region_avail()[0] / 3.0 + unsafe { ui.style().item_spacing[0] };
+    let sidebar_width = ui.content_region_avail()[0] / 3.0 + unsafe { ui.style().item_spacing()[0] };
     
     let list_group = ui.begin_group();
     
@@ -140,32 +139,34 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
     
     // Table
     {
-        let flags = TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y | TableFlags::SIZING_FIXED_FIT;
-        let outer_size = [-sidebar_width, 0.0];
         const N_COLS: usize = 2;
-        
-        if let Some(_table) = ui.begin_table_with_sizing("##LevelsTable", N_COLS, flags, outer_size, 0.0) {
-            ui.table_setup_column_with(TableColumnSetup {
+        ui.table("##LevelsTable")
+            .flags(TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y)
+            .sizing_policy(TableSizingPolicy::FixedFit)
+            .outer_size([-sidebar_width, 0.0])
+            .add_column(TableColumnSetup {
                 name: "Level",
-                flags: TableColumnFlags::WIDTH_STRETCH,
-                init_width_or_weight: 0.0,
-                user_id: ui.new_id_int(0),
-            });
-            ui.table_setup_column("Screen Count");
+                flags: TableColumnFlags::NONE,
+                width: Some(TableColumnWidth::Stretch(0.0)),
+                indent: None,
+                user_id: None,
+            })
+            .column("Screen Count").done()
+        .build(|ui| {
             ui.table_setup_scroll_freeze(N_COLS, 1);
             ui.table_headers_row();
             
-            if let Some(specs) = ui.table_sort_specs_mut()
-                && specs.should_sort()
-                && let Some(spec) = specs.specs().iter().next()
+            if let Some(specs) = ui.table_get_sort_specs()
+                && specs.is_dirty()
+                && let Some(spec) = specs.iter().next()
             {
                 let prev_selection = state.selected_index
                     .and_then(|ref i| state.levels.get(*i))
                     .map(|level| level.display_name.clone());
                 
                 // Sort levels
-                match (spec.column_idx(), spec.sort_direction()) {
-                    (1, Some(TableSortDirection::Descending)) =>
+                match (spec.column_index.get(), spec.sort_direction) {
+                    (1, SortDirection::Descending) =>
                         state.levels.sort_by(|a, b| {
                             b.screen_count.cmp(&a.screen_count)
                         }),
@@ -173,7 +174,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                         state.levels.sort_by(|a, b| {
                             a.screen_count.cmp(&b.screen_count)
                         }),
-                    (_, Some(TableSortDirection::Descending)) =>
+                    (_, SortDirection::Descending) =>
                         state.levels.sort_by(|a, b| {
                             b.search_name.cmp(&a.search_name)
                         }),
@@ -198,7 +199,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                 let is_selected = state.selected_index == Some(*i);
                 
                 if is_selected && scroll_to_selected {
-                    ui.set_scroll_here_y();
+                    ui.set_scroll_here_y(0.5);
                 }
                 
                 ui.table_next_row();
@@ -214,15 +215,14 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                 ui.table_set_column_index(1);
                 ui.text(&level.display_count);
             }
-        }
+        });
     }
     
     list_group.end();
     ui.same_line();
     
     // Details
-    {
-        let _details_window = ui.child_window("##DetailsWindow").begin();        
+    ui.child_window("##DetailsWindow").build(ui, || {
         let button_size = [-1.0, 0.0];
         
         if ui.button_with_size("Count every level", button_size) {
@@ -239,7 +239,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
         }
         
         {
-            let _disabled = ui.begin_disabled(state.selected_index.is_none());
+            let _disabled = ui.begin_disabled_with_cond(state.selected_index.is_none());
             if ui.button_with_size("Count selected only", button_size)
                 && let Some(level) = state.selected_index.as_ref().and_then(|i| state.levels.get_mut(*i))
             {
@@ -251,23 +251,26 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
             .and_then(|ref i| state.levels.get(*i))
             .and_then(|level| level.metrics.as_ref())
         {
-            const N_COLS: usize = 3;
-            let outer_size = [-1.0, 0.0];
-            let flags = TableFlags::SIZING_FIXED_FIT | TableFlags::BORDERS;
-            if let Some(_table) = ui.begin_table_with_sizing("##MetricsTable", N_COLS, flags, outer_size, 0.0) {
-                ui.table_setup_column("Category");
-                ui.table_setup_column_with(TableColumnSetup {
+            ui.table("##MetricsTable")
+                .flags(TableFlags::BORDERS)
+                .sizing_policy(TableSizingPolicy::FixedFit)
+                .outer_size([-1.0, 0.0])
+                .column("Category").done()
+                .add_column(TableColumnSetup {
                     name: "Count",
-                    flags: TableColumnFlags::WIDTH_STRETCH,
-                    init_width_or_weight: 0.0,
-                    user_id: ui.new_id_int(0),
-                });
-                ui.table_setup_column_with(TableColumnSetup {
+                    flags: TableColumnFlags::empty(),
+                    width: Some(TableColumnWidth::Stretch(0.0)),
+                    indent: None,
+                    user_id: None,
+                })
+                .add_column(TableColumnSetup {
                     name: "%",
-                    flags: TableColumnFlags::WIDTH_STRETCH,
-                    init_width_or_weight: 0.0,
-                    user_id: ui.new_id_int(0),
-                });
+                    flags: TableColumnFlags::empty(),
+                    width: Some(TableColumnWidth::Stretch(0.0)),
+                    indent: None,
+                    user_id: None,
+                })
+            .build(|ui| {
                 ui.table_headers_row();
                 
                 ui.table_next_column();
@@ -297,7 +300,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                 ui.text(metrics.n_no_gameplay.to_string());
                 ui.table_next_column();
                 ui.text(format!("{:.1}%", (metrics.n_no_gameplay as f32 / metrics.n_screens as f32) * 100.0));
-            }
+            });
         }
         
         if let Some(err) = state.selected_index
@@ -306,7 +309,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
         {
             error_display_with_headline(ui, "An error occurred while counting the screens in this level:", err);
         }
-    }
+    });
 }
 
 fn count_screens(level: &mut LevelListItem) {

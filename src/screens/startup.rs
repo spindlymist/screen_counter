@@ -1,5 +1,4 @@
-use imgui_app::imgui;
-use imgui::Ui;
+use imgui_app::dear_imgui_rs::Ui;
 
 use crate::widgets::error_display_with_headline;
 

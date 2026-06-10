@@ -1,5 +1,5 @@
-use imgui_app::imgui;
-use imgui::Ui;
+use imgui_app::ImguiExt;
+use imgui_app::dear_imgui_rs::Ui;
 
 pub fn text_centered<S: AsRef<str>>(ui: &Ui, text: S) {
     let avail_width = ui.content_region_avail()[0];
