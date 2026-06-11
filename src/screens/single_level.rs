@@ -2,7 +2,7 @@ use std::{ffi::OsString, fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::
 
 use anyhow::Result;
 use imgui_app::{Fonts, ImguiCursorExt, ImguiExt};
-use imgui_app::dear_imgui_rs::{TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui};
+use imgui_app::dear_imgui_rs::{TableFlags, TableSizingPolicy, Ui};
 use libks::map_bin::parse_map_gzipped;
 
 use crate::{analysis::{LevelMetrics, Metric, detailed_count_file, detailed_count_screen_data}, widgets::{error_display_with_headline, text_centered}};
