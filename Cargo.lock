@@ -924,7 +924,7 @@ checksum = "89194689a993ab15268672e99e7b0e19da2da3268ac682e8f02d29d4d1434cd7"
 [[package]]
 name = "imgui_app"
 version = "0.1.0"
-source = "git+https://github.com/spindlymist/imgui_app?branch=new-imgui-bindings#f77bc2931e406d650d70da443139d88eb57d929c"
+source = "git+https://github.com/spindlymist/imgui_app?branch=new-imgui-bindings#5dc66756bbdd9f588c6375c2e6758fd5cd2739c4"
 dependencies = [
  "byteorder-lite",
  "dear-imgui-rs",

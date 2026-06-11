@@ -1,21 +1,96 @@
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, fmt, path::Path};
 
 use anyhow::Result;
-use libks::{ScreenCoord, map_bin::{AssetIds, LayerData, ScreenData, Tile, parse_map_file}};
+use libks::{map_bin::{AssetIds, LayerData, ScreenData, Tile, parse_map_file}};
 
 use crate::bank_data::*;
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LevelMetrics {
-    pub n_screens: usize,
-    pub n_unique: usize,
-    pub n_empty: usize,
-    pub n_no_gameplay: usize,
+    pub total: LevelMetricsSet,
+    pub unique: LevelMetricsSet,
 }
 
-pub struct ScreenMetrics {
-    pos: ScreenCoord,
-    is_empty: bool,
-    is_unique: bool,
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LevelMetricsSet {
+    pub n_total: usize,
+    pub n_empty: usize,
+    pub n_nonempty: usize,
+    pub n_interactive: usize,
+    pub n_noninteractive: usize,
+    pub n_collision: usize,
+    pub n_collisionless: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    Total,
+    Empty,
+    Nonempty,
+    Interactive,
+    Noninteractive,
+    Collision,
+    Collisionless,
+}
+
+impl Metric {
+    pub fn display(&self) -> &'static str {
+        match self {
+            Metric::Total => "Total",
+            Metric::Empty => "Empty",
+            Metric::Nonempty => "Nonempty",
+            Metric::Interactive => "Interactive",
+            Metric::Noninteractive => "Noninteractive",
+            Metric::Collision => "Collision",
+            Metric::Collisionless => "Collisionless",
+        }
+    }
+    
+    pub fn invert(&mut self) {
+        *self = self.inverted();
+    }
+    
+    pub fn inverted(&self) -> Self {
+        match self {
+            Metric::Total => Metric::Total,
+            Metric::Empty => Metric::Nonempty,
+            Metric::Nonempty => Metric::Empty,
+            Metric::Interactive => Metric::Noninteractive,
+            Metric::Noninteractive => Metric::Interactive,
+            Metric::Collision => Metric::Collisionless,
+            Metric::Collisionless => Metric::Collision,
+        }
+    }
+}
+
+impl fmt::Display for Metric {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display())
+    }
+}
+
+impl LevelMetricsSet {
+    pub fn get(&self, metric: Metric) -> usize {
+        match metric {
+            Metric::Total => self.n_total,
+            Metric::Empty => self.n_empty,
+            Metric::Nonempty => self.n_nonempty,
+            Metric::Interactive => self.n_interactive,
+            Metric::Noninteractive => self.n_noninteractive,
+            Metric::Collision => self.n_collision,
+            Metric::Collisionless => self.n_collisionless,
+        }
+    }
+}
+
+impl LevelMetrics {
+    pub fn get(&self, metric: Metric, unique: bool) -> usize {
+        let metric_set = if unique { &self.unique } else { &self.total };
+        metric_set.get(metric)
+    }
+}
+
+struct ScreenMetrics {
     has_background_tiles: bool,
     has_collision_tiles: bool,
     has_objects: bool,
@@ -23,6 +98,11 @@ pub struct ScreenMetrics {
     has_solid_objects: bool,
     has_interactive_objects: bool,
     has_harmful_objects: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Config {
+    pub harmful_liquids_are_interactive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -40,48 +120,69 @@ impl<'a> From<&'a ScreenData> for ScreenSignature<'a> {
     }
 }
 
-pub fn quick_count_file(path: &Path) -> Result<usize> {
+pub fn detailed_count_file(path: &Path, config: Config) -> Result<LevelMetrics> {
     let screens = parse_map_file(path)?;
-    Ok(screens.len())
-}
-
-pub fn detailed_count_file(path: &Path) -> Result<LevelMetrics> {
-    let screens = parse_map_file(path)?;
-    let metrics = detailed_count_screen_data(&screens);
+    let metrics = detailed_count_screen_data(&screens, config);
     Ok(metrics)
 }
 
-pub fn detailed_count_screen_data(screens: &[ScreenData]) -> LevelMetrics {
-    let mut unique = HashSet::<ScreenSignature>::new();
-    let mut n_empty = 0;
-    let mut n_no_gameplay = 0;
+pub fn detailed_count_screen_data(screens: &[ScreenData], config: Config) -> LevelMetrics {
+    let mut total = LevelMetricsSet::default();
+    let mut unique = LevelMetricsSet::default();
+    let mut screens_seen = HashSet::<ScreenSignature>::new();
     
     for screen in screens {
         let signature = ScreenSignature::from(screen);
-        let is_unique = unique.insert(signature);
+        let is_unique = screens_seen.insert(signature);
+        let screen_metrics = calc_screen_metrics(screen, &config);
         
-        let screen_metrics = calc_screen_metrics(screen, is_unique);
-        if screen_metrics.is_empty {
-            n_empty += 1;
+        if screen_metrics.has_background_tiles
+            || screen_metrics.has_collision_tiles
+            || screen_metrics.has_objects
+        {
+            total.n_nonempty += 1;
+            if is_unique { unique.n_nonempty += 1; }
         }
-        if !(screen_metrics.has_collision_tiles
+        else {
+            total.n_empty += 1;
+            if is_unique { unique.n_empty += 1; }
+        }
+        
+        if screen_metrics.has_collision_tiles
+            || screen_metrics.has_solid_objects
+        {
+            total.n_collision += 1;
+            if is_unique { unique.n_collision += 1; }
+        }
+        else {
+            total.n_collisionless += 1;
+            if is_unique { unique.n_collisionless += 1; }
+        }
+        
+        if screen_metrics.has_collision_tiles
             || screen_metrics.has_solid_objects
             || screen_metrics.has_interactive_objects
-            || screen_metrics.has_harmful_objects)
+            || screen_metrics.has_harmful_objects
         {
-            n_no_gameplay += 1;
+            total.n_interactive += 1;
+            if is_unique { unique.n_interactive += 1; }
+        }
+        else {
+            total.n_noninteractive += 1;
+            if is_unique { unique.n_noninteractive += 1; }
         }
     }
     
+    total.n_total = screens.len();
+    unique.n_total = screens_seen.len();
+    
     LevelMetrics {
-        n_screens: screens.len(),
-        n_unique: unique.len(),
-        n_empty,
-        n_no_gameplay,
+        total,
+        unique,
     }
 }
 
-fn calc_screen_metrics(screen: &ScreenData, is_unique: bool) -> ScreenMetrics {
+fn calc_screen_metrics(screen: &ScreenData, config: &Config) -> ScreenMetrics {
     let background_layers = &screen.layers[..3];
     let collision_layer = &screen.layers[3];
     let object_layers = &screen.layers[4..];
@@ -123,9 +224,6 @@ fn calc_screen_metrics(screen: &ScreenData, is_unique: bool) -> ScreenMetrics {
     }
     
     ScreenMetrics {
-        pos: screen.position,
-        is_empty: !(has_background_tiles || has_collision_tiles || has_objects),
-        is_unique,
         has_background_tiles,
         has_collision_tiles,
         has_objects,

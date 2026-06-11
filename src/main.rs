@@ -40,6 +40,8 @@ fn main() -> Result<()> {
         let (width, height) = ex.window.size();
         let _window_padding = ui.push_style_var(StyleVar::WindowPadding([8.0, 8.0]));
         let _window_border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
+        ui.push_font_with_size(None, 19.0);
+        
         ui.window("Main")
             .position([0.0, 0.0], Condition::Always)
             .size([width as f32, height as f32], Condition::Always)
@@ -51,6 +53,8 @@ fn main() -> Result<()> {
                 Screen::SingleLevel(state) => single_level::build_ui(state, ui, ex),
             }
         });
+        
+        unsafe { dear_imgui_rs::sys::igPopFont(); }
     });
 
     Ok(())

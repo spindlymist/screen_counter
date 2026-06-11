@@ -2,7 +2,7 @@ use std::{fs, path::{Path, PathBuf}};
 
 use imgui_app::dear_imgui_rs::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui, table::SortDirection};
 
-use crate::{analysis::{LevelMetrics, detailed_count_file}, widgets::error_display_with_headline};
+use crate::{analysis::{LevelMetrics, Metric, detailed_count_file}, widgets::error_display_with_headline};
 
 pub enum State {
     Enumerating {
@@ -19,6 +19,8 @@ pub struct BrowsingState {
     filtered_indices: Vec<usize>,
     selected_index: Option<usize>,
     filter: String,
+    exclude_duplicates: bool,
+    invert: bool,
 }
 
 impl State {
@@ -34,9 +36,15 @@ pub struct LevelListItem {
     display_name: String,
     search_name: String,
     metrics: Option<LevelMetrics>,
-    screen_count: Option<usize>,
-    display_count: String,
     error: Option<anyhow::Error>,
+}
+
+impl LevelListItem {
+    pub fn sort_rank(&self, metric: Metric, unique: bool) -> usize {
+        self.metrics.as_ref()
+            .map(|metrics| metrics.get(metric, unique))
+            .unwrap_or(0)
+    }
 }
 
 pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
@@ -52,6 +60,8 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
                         filtered_indices,
                         selected_index,
                         filter: String::new(),
+                        exclude_duplicates: false,
+                        invert: false,
                     };
                     *state = State::Browsing(browsing_state);
                 }
@@ -73,9 +83,6 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
 
 pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Extras) {  
     let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
-    let sidebar_width = ui.content_region_avail()[0] / 3.0 + unsafe { ui.style().item_spacing()[0] };
-    
-    let list_group = ui.begin_group();
     
     // Filter input
     {
@@ -83,7 +90,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
         hint_color[3] *= 0.25;
         let _hint_color_token = ui.push_style_color(StyleColor::TextDisabled, hint_color);
         
-        ui.set_next_item_width(-sidebar_width);
+        ui.set_next_item_width(-1.0);
         if ui.input_text("##Level filter", &mut state.filter)
             .hint("Filter levels")
             .build()
@@ -99,6 +106,50 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                 state.selected_index = state.filtered_indices.first().cloned();
             }
         }
+    }
+    
+    {
+        let _disabled = ui.begin_disabled_with_cond(state.selected_index.is_none());
+        if ui.button("Count selected")
+            && let Some(level) = state.selected_index.as_ref().and_then(|i| state.levels.get_mut(*i))
+        {
+            count_screens(level);
+        }
+    }
+    
+    ui.same_line();
+    if ui.button("Count filtered") {
+        for i in &state.filtered_indices {
+            let level = &mut state.levels[*i];
+            count_screens(level);
+        }
+    }
+    
+    let mut invalidate_sort = false;
+
+    ui.same_line();
+    ui.checkbox("Show percentages", &mut false);
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Egu");
+    }
+    
+    ui.same_line();
+    if ui.checkbox("Exclude exact duplicates", &mut state.exclude_duplicates) {
+        invalidate_sort = true;
+    }
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Egu");
+    }
+    
+    ui.same_line();
+    ui.checkbox("Ignore water", &mut true);
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Egu");
+    }
+    
+    ui.same_line();
+    if ui.checkbox("Invert", &mut state.invert) {
+        invalidate_sort = true;
     }
     
     // Keyboard controls
@@ -137,27 +188,51 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
         scroll_to_selected = true;
     }
     
+    let mut metric_columns = [
+        Metric::Total,
+        Metric::Nonempty,
+        Metric::Interactive,
+        Metric::Collision,
+    ];
+    if state.invert {
+        for metric in &mut metric_columns {
+            metric.invert();
+        }
+    }
+    
     // Table
     {
         const N_COLS: usize = 2;
-        ui.table("##LevelsTable")
+        let mut table_builder = ui.table("##LevelsTable")
             .flags(TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y)
             .sizing_policy(TableSizingPolicy::FixedFit)
-            .outer_size([-sidebar_width, 0.0])
+            // .outer_size([-sidebar_width, 0.0])
+            .outer_size([-1.0, 0.0])
             .add_column(TableColumnSetup {
                 name: "Level",
                 flags: TableColumnFlags::NONE,
                 width: Some(TableColumnWidth::Stretch(0.0)),
                 indent: None,
                 user_id: None,
-            })
-            .column("Screen Count").done()
-        .build(|ui| {
+            });
+        
+        for column in &metric_columns {
+            table_builder = table_builder.column(column.display()).done();
+        }
+        
+        table_builder.build(|ui| {
             ui.table_setup_scroll_freeze(N_COLS, 1);
-            ui.table_headers_row();
+            
+            ui.table_next_row();
+            for i in 0..ui.table_get_column_count() {
+                ui.table_set_column_index(i);
+                let name = ui.table_get_column_name(i);
+                let _id = ui.push_id(i);
+                ui.table_header(name)
+            }
             
             if let Some(specs) = ui.table_get_sort_specs()
-                && specs.is_dirty()
+                && (specs.is_dirty() || invalidate_sort)
                 && let Some(spec) = specs.iter().next()
             {
                 let prev_selection = state.selected_index
@@ -166,22 +241,30 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                 
                 // Sort levels
                 match (spec.column_index.get(), spec.sort_direction) {
-                    (1, SortDirection::Descending) =>
+                    (i @ 1.., SortDirection::Descending) => {
+                        let metric = metric_columns[i - 1];
                         state.levels.sort_by(|a, b| {
-                            b.screen_count.cmp(&a.screen_count)
-                        }),
-                    (1, _) =>
+                            b.sort_rank(metric, state.exclude_duplicates)
+                                .cmp(&a.sort_rank(metric, state.exclude_duplicates))
+                        });
+                    }
+                    (i @ 1.., _) => {
+                        let metric = metric_columns[i - 1];
                         state.levels.sort_by(|a, b| {
-                            a.screen_count.cmp(&b.screen_count)
-                        }),
-                    (_, SortDirection::Descending) =>
+                            a.sort_rank(metric, state.exclude_duplicates)
+                                .cmp(&b.sort_rank(metric, state.exclude_duplicates))
+                        });
+                    }
+                    (_, SortDirection::Descending) => {
                         state.levels.sort_by(|a, b| {
                             b.search_name.cmp(&a.search_name)
-                        }),
-                    (_, _) =>
+                        });
+                    }
+                    (_, _) => {
                         state.levels.sort_by(|a, b| {
                             a.search_name.cmp(&b.search_name)
-                        }),
+                        });
+                    }
                 };
                 
                 // Restore previous selection, if any
@@ -212,117 +295,27 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                     state.selected_index.replace(*i);
                 }
                 
-                ui.table_set_column_index(1);
-                ui.text(&level.display_count);
+                if !ui.is_item_visible() {
+                    continue;
+                }
+                
+                let Some(metrics) = &level.metrics else { continue };
+                for metric in metric_columns {
+                    ui.table_next_column();
+                    ui.text(metrics.get(metric, state.exclude_duplicates).to_string());
+                }
             }
         });
     }
-    
-    list_group.end();
-    ui.same_line();
-    
-    // Details
-    ui.child_window("##DetailsWindow").build(ui, || {
-        let button_size = [-1.0, 0.0];
-        
-        if ui.button_with_size("Count every level", button_size) {
-            for level in &mut state.levels {
-                count_screens(level);
-            }
-        }
-        
-        if ui.button_with_size("Count filtered only", button_size) {
-            for i in &state.filtered_indices {
-                let level = &mut state.levels[*i];
-                count_screens(level);
-            }
-        }
-        
-        {
-            let _disabled = ui.begin_disabled_with_cond(state.selected_index.is_none());
-            if ui.button_with_size("Count selected only", button_size)
-                && let Some(level) = state.selected_index.as_ref().and_then(|i| state.levels.get_mut(*i))
-            {
-                count_screens(level);
-            }
-        }
-        
-        if let Some(metrics) = state.selected_index
-            .and_then(|ref i| state.levels.get(*i))
-            .and_then(|level| level.metrics.as_ref())
-        {
-            ui.table("##MetricsTable")
-                .flags(TableFlags::BORDERS)
-                .sizing_policy(TableSizingPolicy::FixedFit)
-                .outer_size([-1.0, 0.0])
-                .column("Category").done()
-                .add_column(TableColumnSetup {
-                    name: "Count",
-                    flags: TableColumnFlags::empty(),
-                    width: Some(TableColumnWidth::Stretch(0.0)),
-                    indent: None,
-                    user_id: None,
-                })
-                .add_column(TableColumnSetup {
-                    name: "%",
-                    flags: TableColumnFlags::empty(),
-                    width: Some(TableColumnWidth::Stretch(0.0)),
-                    indent: None,
-                    user_id: None,
-                })
-            .build(|ui| {
-                ui.table_headers_row();
-                
-                ui.table_next_column();
-                ui.text("Total");
-                ui.table_next_column();
-                ui.text(metrics.n_screens.to_string());
-                ui.table_next_column();
-                ui.text("-");
-                
-                ui.table_next_column();
-                ui.text("Unique");
-                ui.table_next_column();
-                ui.text(metrics.n_unique.to_string());
-                ui.table_next_column();
-                ui.text(format!("{:.1}%", (metrics.n_unique as f32 / metrics.n_screens as f32) * 100.0));
-                
-                ui.table_next_column();
-                ui.text("Empty");
-                ui.table_next_column();
-                ui.text(metrics.n_empty.to_string());
-                ui.table_next_column();
-                ui.text(format!("{:.1}%", (metrics.n_empty as f32 / metrics.n_screens as f32) * 100.0));
-                
-                ui.table_next_column();
-                ui.text("No gameplay");
-                ui.table_next_column();
-                ui.text(metrics.n_no_gameplay.to_string());
-                ui.table_next_column();
-                ui.text(format!("{:.1}%", (metrics.n_no_gameplay as f32 / metrics.n_screens as f32) * 100.0));
-            });
-        }
-        
-        if let Some(err) = state.selected_index
-            .and_then(|ref i| state.levels.get(*i))
-            .and_then(|level| level.error.as_ref())
-        {
-            error_display_with_headline(ui, "An error occurred while counting the screens in this level:", err);
-        }
-    });
 }
 
 fn count_screens(level: &mut LevelListItem) {
-    match detailed_count_file(&level.abs_path.join("Map.bin")) {
-        Ok(metrics) => {
-            level.screen_count = Some(metrics.n_screens);
-            level.display_count = metrics.n_screens.to_string();
-            level.metrics = Some(metrics);
-        }
-        Err(err) => {
-            level.error = Some(err.into());
-            level.display_count = "error".to_owned();
-        }
+    let config = crate::analysis::Config {
+        harmful_liquids_are_interactive: false,
+    };
+    match detailed_count_file(&level.abs_path.join("Map.bin"), config) {
+        Ok(metrics) => level.metrics = Some(metrics),
+        Err(err) => level.error = Some(err.into())
     }
 }
 
@@ -349,8 +342,6 @@ fn list_levels(worlds_dir: &Path) -> anyhow::Result<Vec<LevelListItem>> {
             search_name: level_name.to_lowercase(),
             display_name: level_name,
             metrics: None,
-            screen_count: None,
-            display_count: String::new(),
             error: None,
         };
         levels.push(level);
