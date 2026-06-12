@@ -308,10 +308,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "cc"
-version = "1.2.63"
+name = "cargo-build"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "556e016178bb5662a08681bbe0f00f8e17631781a4dfc8c45e466e4b185ec27f"
+checksum = "21488e36f9dd8ed0062c1297d01183f137c428b840e792ccb01c988d670bf3a4"
+
+[[package]]
+name = "cc"
+version = "1.2.64"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dad887fd958be91b5098c0248def011f4523ab786cd411be668777e55063501f"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -1097,7 +1103,7 @@ dependencies = [
 [[package]]
 name = "libks"
 version = "0.2.2"
-source = "git+https://github.com/spindlymist/libks#3945d71188e3be1ceb0c7403be840a43a0a2c9d2"
+source = "git+https://github.com/spindlymist/libks#0c019b4f02b319e2a587ebced7fc1926da42d672"
 dependencies = [
  "byteorder",
  "const-str",
@@ -1111,7 +1117,7 @@ dependencies = [
 [[package]]
 name = "libks_ini"
 version = "0.1.0"
-source = "git+https://github.com/spindlymist/libks#3945d71188e3be1ceb0c7403be840a43a0a2c9d2"
+source = "git+https://github.com/spindlymist/libks#0c019b4f02b319e2a587ebced7fc1926da42d672"
 dependencies = [
  "memchr",
 ]
@@ -1183,9 +1189,9 @@ dependencies = [
 
 [[package]]
 name = "memchr"
-version = "2.8.1"
+version = "2.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b947ae49db0d222b1dbc6b113ce7248a3fc3a6ca21b696717bfc000ba4484d8"
+checksum = "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4"
 
 [[package]]
 name = "miniz_oxide"
@@ -1839,9 +1845,12 @@ name = "screen_counter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cargo-build",
+ "cc",
  "env_logger",
  "imgui_app",
  "libks",
+ "libks_ini",
 ]
 
 [[package]]
@@ -2026,9 +2035,9 @@ dependencies = [
 
 [[package]]
 name = "smallvec"
-version = "1.15.1"
+version = "1.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
+checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 
 [[package]]
 name = "spirv"
@@ -2283,9 +2292,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "wasip2"
-version = "1.0.3+wasi-0.2.9"
+version = "1.0.4+wasi-0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20064672db26d7cdc89c7798c48a0fdfac8213434a1186e5ef29fd560ae223d6"
+checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
  "wit-bindgen",
 ]

@@ -3,9 +3,9 @@ use std::{ffi::OsString, fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::
 use anyhow::Result;
 use imgui_app::{Fonts, ImguiCursorExt, ImguiExt};
 use imgui_app::dear_imgui_rs::{TableFlags, TableSizingPolicy, Ui};
-use libks::map_bin::parse_map_gzipped;
+use libks::{knytt_bin::KnyttBinHeader, map_bin::parse_map_gzipped};
 
-use crate::{analysis::{LevelMetrics, Metric, detailed_count_file, detailed_count_screen_data}, widgets::{error_display_with_headline, text_centered}};
+use crate::{analysis::{LevelMetrics, Metric, detailed_count_file, detailed_count_screen_data, parse_ocos}, widgets::{error_display_with_headline, text_centered}};
 
 pub enum State {
     Processing {
@@ -156,30 +156,67 @@ fn count_screens(source: &Source) -> Result<LevelMetrics> {
         }
         Source::KnyttBin(path) => {
             let headers = libks::knytt_bin::parse_headers(&path)?;
-            let Some(header) = headers.iter()
-                .rfind(|header| {
-                    header.path.to_str()
-                        .is_some_and(|path| path.eq_ignore_ascii_case("map.bin"))
-                })
-                else {
-                    anyhow::bail!("Map.bin was missing from the .knytt.bin file.");
-                };
+            let mut header_map_bin = None;
+            let mut header_world_ini = None;
+            
+            for header in headers.into_iter().rev() {
+                if header_map_bin.is_none()
+                    && header.path.to_str().is_some_and(|path| path.eq_ignore_ascii_case("map.bin"))
+                {
+                    header_map_bin = Some(header);
+                    if header_world_ini.is_some() { break; }
+                }
+                else if header_world_ini.is_none()
+                    && header.path.to_str().is_some_and(|path| path.eq_ignore_ascii_case("world.ini"))
+                {
+                    header_world_ini = Some(header);
+                    if header_map_bin.is_some() { break; }
+                }
+            }
+            
+            let Some(header_map_bin) = header_map_bin else {
+                anyhow::bail!("Map.bin was missing from the .knytt.bin file.");
+            };
 
-            let contents = {
+            // Prepare for reading
+            let (mut reader, mut buffer) = {
                 let file = File::open(&path)?;
-                let mut reader = BufReader::new(file);
-                let mut buffer = Vec::<u8>::with_capacity(header.size);
-                unsafe { buffer.set_len(header.size); }
-                reader.seek(SeekFrom::Start(header.offset))?;
-                reader.read_exact(&mut buffer)?;
-                buffer
+                let reader = BufReader::new(file);
+                let size_map_bin = header_map_bin.size;
+                let size_world_ini = header_world_ini.as_ref().map_or(0, |header| header.size);
+                let buffer_capacity = usize::max(size_map_bin, size_world_ini);
+                let buffer = Vec::<u8>::with_capacity(buffer_capacity);
+                (reader, buffer)
             };
             
-            let (screens, _warnings) = parse_map_gzipped(contents.as_slice())?;
-            let metrics = detailed_count_screen_data(&screens, config);
+            read_from_knytt_bin(&mut reader, &mut buffer, &header_map_bin)?;
+            let (screens, _) = parse_map_gzipped(buffer.as_slice())?;
+            
+            let ocos =
+                if let Some(header_world_ini) = header_world_ini {
+                    read_from_knytt_bin(&mut reader, &mut buffer, &header_world_ini)?;
+                    let ini = libks::world_ini::load_ini_from_bytes(buffer);
+                    parse_ocos(&ini)
+                }
+                else {
+                    std::collections::HashMap::new()
+                };
+            
+            let metrics = detailed_count_screen_data(&screens, &ocos, config);
             Ok(metrics)
         }
     }
+}
+
+fn read_from_knytt_bin<R: Read + Seek>(
+    reader: &mut BufReader<R>,
+    buffer: &mut Vec<u8>,
+    header: &KnyttBinHeader
+) -> std::io::Result<()> {
+    buffer.resize(header.size, 0);
+    reader.seek(SeekFrom::Start(header.offset))?;
+    reader.read_exact(buffer)?;
+    Ok(())
 }
 
 fn percent_to_string(percent: f64) -> String {

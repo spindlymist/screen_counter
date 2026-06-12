@@ -1,7 +1,8 @@
-use std::{collections::HashSet, fmt, path::Path};
+use std::{collections::{HashMap, HashSet}, fmt, path::Path, str::FromStr};
 
 use anyhow::Result;
-use libks::{map_bin::{AssetIds, LayerData, ScreenData, Tile, parse_map_file}};
+use libks::{map_bin::{AssetIds, LayerData, ScreenData, Tile, parse_map_file}, world_ini::load_ini};
+use libks_ini::edit::{Ini, LogicalSection};
 
 use crate::bank_data::*;
 
@@ -122,11 +123,26 @@ impl<'a> From<&'a ScreenData> for ScreenSignature<'a> {
 
 pub fn detailed_count_file(path: &Path, config: Config) -> Result<LevelMetrics> {
     let screens = parse_map_file(path)?;
-    let metrics = detailed_count_screen_data(&screens, config);
+    
+    let ini_path = path.with_file_name("World.ini");
+    let ocos =
+        if ini_path.exists() {
+            let ini = load_ini(&ini_path)?;
+            parse_ocos(&ini)
+        }
+        else {
+            std::collections::HashMap::new()
+        };
+    
+    let metrics = detailed_count_screen_data(&screens, &ocos, config);
     Ok(metrics)
 }
 
-pub fn detailed_count_screen_data(screens: &[ScreenData], config: Config) -> LevelMetrics {
+pub fn detailed_count_screen_data(
+    screens: &[ScreenData],
+    ocos: &HashMap<Tile, Tile>,
+    config: Config
+) -> LevelMetrics {
     let mut total = LevelMetricsSet::default();
     let mut unique = LevelMetricsSet::default();
     let mut screens_seen = HashSet::<ScreenSignature>::new();
@@ -134,7 +150,7 @@ pub fn detailed_count_screen_data(screens: &[ScreenData], config: Config) -> Lev
     for screen in screens {
         let signature = ScreenSignature::from(screen);
         let is_unique = screens_seen.insert(signature);
-        let screen_metrics = calc_screen_metrics(screen, &config);
+        let screen_metrics = calc_screen_metrics(screen, ocos, &config);
         
         if screen_metrics.has_background_tiles
             || screen_metrics.has_collision_tiles
@@ -182,7 +198,7 @@ pub fn detailed_count_screen_data(screens: &[ScreenData], config: Config) -> Lev
     }
 }
 
-fn calc_screen_metrics(screen: &ScreenData, config: &Config) -> ScreenMetrics {
+fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>, config: &Config) -> ScreenMetrics {
     let background_layers = &screen.layers[..3];
     let collision_layer = &screen.layers[3];
     let object_layers = &screen.layers[4..];
@@ -205,7 +221,9 @@ fn calc_screen_metrics(screen: &ScreenData, config: &Config) -> ScreenMetrics {
     for tile in object_layers.iter()
         .flat_map(|layer| layer.0.iter())
     {
-        let kind = classify_object(tile);
+        if tile.1 == 0 { continue; }
+        
+        let kind = classify_object(tile, ocos);
         if kind == ObjectKind::None {
             continue;
         }
@@ -234,8 +252,9 @@ fn calc_screen_metrics(screen: &ScreenData, config: &Config) -> ScreenMetrics {
     }
 }
 
-fn classify_object(tile: &Tile) -> ObjectKind {
-    match tile {
+fn classify_object(tile: &Tile, ocos: &HashMap<Tile, Tile>) -> ObjectKind {
+    let effective_tile = ocos.get(tile).unwrap_or(tile);
+    match effective_tile {
         Tile(0, i @ 1..BANK0_LEN) => BANK0[*i as usize],
         Tile(0, 247) => ObjectKind::Other,
         Tile(0, 248..=255) => ObjectKind::Interactive,
@@ -264,5 +283,124 @@ fn classify_object(tile: &Tile) -> ObjectKind {
         Tile(19, 1..BANK19_LEN) => ObjectKind::Interactive,
         Tile(254..=255, _) => ObjectKind::Custom,
         _ => ObjectKind::None,
+    }
+}
+
+pub fn parse_ocos(ini: &Ini) -> HashMap<Tile, Tile> {
+    let mut ocos = HashMap::new();
+    
+    // Bank 255
+    for i in 1..=255 {
+        let Some(section) = ini.section(&format!("custom object {i}"))
+            else {
+                continue
+            };
+        let Some((bank, object)) = parse_oco_bank_and_object(section)
+            else { continue };
+        let base_object = Tile(bank, object);
+        if object_can_be_overridden(base_object) {
+            ocos.insert(Tile(255, i), base_object);
+        }
+    }
+    
+    // Bank 254
+    for i in 1..=255 {
+        let Some(section) = ini.section(&format!("custom object b{i}"))
+            else { continue };
+        let Some((bank, object)) = parse_oco_bank_and_object(section)
+            else { continue };
+        let base_object = Tile(bank, object);
+        if object_can_be_overridden(base_object) {
+            ocos.insert(Tile(254, i), base_object);
+        }
+    }
+    
+    ocos
+}
+
+fn parse_oco_bank_and_object(section: LogicalSection<'_>) -> Option<(u8, u8)> {
+    let bank = parse_oco_bank(section.get("Bank").unwrap_or_default())?;
+    let object = parse_oco_object(section.get("Object").unwrap_or_default());
+    
+    match object {
+        0 => None,
+        _ => Some((bank, object))
+    }
+}
+
+fn parse_oco_bank(s: &str) -> Option<u8> {
+    use crate::convert::{ini_parse_number, Number};
+    match ini_parse_number(s) {
+        // Integers are valid in the range [0, 255]
+        Number::Int(val_i32) => match u8::try_from(val_i32) {
+            Ok(val_u8) => Some(val_u8),
+            Err(_) => None,
+        },
+        // Doubles are valid if they are integers in the range [0, 255]
+        Number::Double(val_f64) => {
+            if is_valid_u8(val_f64) {
+                Some(val_f64 as u8)
+            }
+            else {
+                None
+            }
+        }
+    }
+}
+
+fn parse_oco_object(s: &str) -> u8 {
+    use crate::convert::{ini_parse_number, mmf_double_to_str, Number};
+    match ini_parse_number(s) {
+        // Integers are valid in the range [0, 255]
+        Number::Int(val_i32) => u8::try_from(val_i32).unwrap_or(0),
+        // Doubles are valid if they are integers in the range [0, 255],
+        // or at least appear to be when converted to string
+        Number::Double(val_f64) => {
+            if is_valid_u8(val_f64) {
+                val_f64 as u8
+            }
+            else {
+                let val_s = mmf_double_to_str(val_f64);
+                u8::from_str(&val_s).unwrap_or(0)
+            }
+        }
+    }
+}
+
+fn is_valid_u8(value: f64) -> bool {
+    value.trunc() == value
+        && value >= 0.0
+        && value <= 255.0
+}
+
+fn object_can_be_overridden(tile: Tile) -> bool {
+    // Most objects can be overridden. Check for exceptions first
+    if UNSUPPORTED_OCOS.contains(&tile) {
+        return false;
+    }
+    
+    // If it's not one of the exceptions, we just need to check that the object exists
+    match tile {
+        Tile( 0, 1..BANK0_LEN)  => true,
+        Tile( 1, 1..BANK1_LEN)  => true,
+        Tile( 2, 1..BANK2_LEN)  => true,
+        Tile( 3, 1..BANK3_LEN)  => true,
+        Tile( 4, 1..BANK4_LEN)  => true,
+        Tile( 5, 1..BANK5_LEN)  => true,
+        Tile( 6, 1..BANK6_LEN)  => true,
+        Tile( 7, 1..BANK7_LEN)  => true,
+        Tile( 8, 1..BANK8_LEN)  => true,
+        Tile( 9, 1..BANK9_LEN)  => true,
+        Tile(10, 1..BANK10_LEN) => true,
+        Tile(11, 1..BANK11_LEN) => true,
+        Tile(12, 1..BANK12_LEN) => true,
+        Tile(13, 1..BANK13_LEN) => true,
+        Tile(14, 1..BANK14_LEN) => true,
+        Tile(15, 1..BANK15_LEN) => true,
+        Tile(16, 1..BANK16_LEN) => true,
+        Tile(17, 1..BANK17_LEN) => true,
+        Tile(18, 1..BANK18_LEN) => true,
+        Tile(19, 1..BANK19_LEN) => true,
+        _ => false
     }
 }

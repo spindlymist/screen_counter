@@ -8,6 +8,7 @@ mod screens {
 }
 mod analysis;
 mod bank_data;
+mod convert;
 
 use std::path::{Path, PathBuf};
 

@@ -8,3 +8,8 @@ anyhow = "1.0.100"
 env_logger = "0.11.8"
 imgui_app = { git = "https://github.com/spindlymist/imgui_app", branch = "new-imgui-bindings" }
 libks = { git = "https://github.com/spindlymist/libks", features = ["fractional-coords"] }
+libks_ini = { git = "https://github.com/spindlymist/libks" }
+
+[build-dependencies]
+cargo-build = "1.0.0"
+cc = "1.2.64"
