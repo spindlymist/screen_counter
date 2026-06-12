@@ -1,6 +1,22 @@
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, ops::{Deref, DerefMut}, path::{Path, PathBuf}};
 
-use imgui_app::{ImguiExt, dear_imgui_rs::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui, table::SortDirection}};
+use imgui_app::{ImguiExt, dear_imgui_rs};
+use dear_imgui_rs::{
+    Key,
+    MultiSelectIndexStorage,
+    MultiSelectFlags,
+    SelectableFlags,
+    StyleColor,
+    StyleVar,
+    TableColumnFlags,
+    TableColumnSetup,
+    TableColumnWidth,
+    TableFlags,
+    TableSizingPolicy,
+    Ui,
+    table::SortDirection
+};
+use dear_imgui_rs::sys as dear_imgui_sys;
 
 use crate::{analysis::{LevelMetrics, Metric, detailed_count_file}, widgets::error_display_with_headline};
 
@@ -15,9 +31,7 @@ pub enum State {
 }
 
 pub struct BrowsingState {
-    levels: Vec<LevelListItem>,
-    filtered_indices: Vec<usize>,
-    selected_index: Option<usize>,
+    levels: LevelList,
     filter: String,
     exclude_duplicates: bool,
     invert: bool,
@@ -32,7 +46,12 @@ impl State {
     }
 }
 
+#[repr(transparent)]
+pub struct LevelList(Vec<LevelListItem>);
+
 pub struct LevelListItem {
+    is_visible: bool,
+    is_selected: bool,
     abs_path: PathBuf,
     display_name: String,
     search_name: String,
@@ -54,12 +73,8 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
             let worlds_dir = ks_path.join("Worlds");
             match list_levels(&worlds_dir) {
                 Ok(levels) => {
-                    let filtered_indices = Vec::from_iter(0..levels.len());
-                    let selected_index = filtered_indices.first().cloned();
                     let browsing_state = BrowsingState {
                         levels,
-                        filtered_indices,
-                        selected_index,
                         filter: String::new(),
                         exclude_duplicates: false,
                         invert: false,
@@ -97,33 +112,24 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
             .hint("Filter levels")
             .build()
         {
-            state.filtered_indices = filter_levels(&state.levels, &state.filter.to_lowercase());
-            if let Some(ref i) = state.selected_index
-                && !state.filtered_indices.contains(i)
-            {
-                state.selected_index.take();
-            }
-            
-            if state.selected_index.is_none() {
-                state.selected_index = state.filtered_indices.first().cloned();
-            }
+            filter_levels(&mut state.levels, &state.filter.to_lowercase());
         }
     }
     
-    {
-        let _disabled = ui.begin_disabled_with_cond(state.selected_index.is_none());
-        if ui.button("Count selected")
-            && let Some(level) = state.selected_index.as_ref().and_then(|i| state.levels.get_mut(*i))
-        {
-            count_screens(level);
+    if ui.button("Count selected") {
+        for level in &mut state.levels {
+            if level.is_selected {
+                count_screens(level);
+            }
         }
     }
     
     ui.same_line();
     if ui.button("Count filtered") {
-        for i in &state.filtered_indices {
-            let level = &mut state.levels[*i];
-            count_screens(level);
+        for level in &mut state.levels {
+            if level.is_visible {
+                count_screens(level);
+            }
         }
     }
     
@@ -152,39 +158,32 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
     }
     
     // Keyboard controls
-    let mut scroll_to_selected = false;
+    let mut scroll_to: Option<usize> = None;
     if ui.is_key_pressed(Key::DownArrow)
-        && let Some(item_index) = state.selected_index.as_mut()
-        && let Some(list_index) = state.filtered_indices.iter()
-            .position(|i| i == item_index)
-        && let Some(new_index) = state.filtered_indices.get(list_index + 1)
+        && let Some(first_selected) = state.levels.get_first_selected_index()
+        && let Some(new_selected) = state.levels.get_unfiltered_index_after(first_selected)
     {
-        *item_index = *new_index;
-        scroll_to_selected = true;
+        state.levels.set_selected_index(new_selected);
+        scroll_to = Some(new_selected);
     }
     else if ui.is_key_pressed(Key::UpArrow)
-        && let Some(item_index) = state.selected_index.as_mut()
-        && let Some(list_index) = state.filtered_indices.iter()
-            .position(|i| i == item_index)
-        && list_index > 0
-        && let Some(new_index) = state.filtered_indices.get(list_index - 1)
+        && let Some(first_selected) = state.levels.get_first_selected_index()
+        && let Some(new_selected) = state.levels.get_unfiltered_index_before(first_selected)
     {
-        *item_index = *new_index;
-        scroll_to_selected = true;
+        state.levels.set_selected_index(new_selected);
+        scroll_to = Some(new_selected);
     }
     else if ui.is_key_pressed(Key::Home)
-        && let Some(item_index) = state.selected_index.as_mut()
-        && let Some(new_index) = state.filtered_indices.first()
+        && let Some(new_selected) = state.levels.get_unfiltered_index_first()
     {
-        *item_index = *new_index;
-        scroll_to_selected = true;
+        state.levels.set_selected_index(new_selected);
+        scroll_to = Some(new_selected);
     }
     else if ui.is_key_pressed(Key::End)
-        && let Some(item_index) = state.selected_index.as_mut()
-        && let Some(new_index) = state.filtered_indices.last()
+        && let Some(new_selected) = state.levels.get_unfiltered_index_last()
     {
-        *item_index = *new_index;
-        scroll_to_selected = true;
+        state.levels.set_selected_index(new_selected);
+        scroll_to = Some(new_selected);
     }
     
     let mut metric_columns = [
@@ -233,10 +232,6 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                 && (specs.is_dirty() || invalidate_sort)
                 && let Some(spec) = specs.iter().next()
             {
-                let prev_selection = state.selected_index
-                    .and_then(|ref i| state.levels.get(*i))
-                    .map(|level| level.display_name.clone());
-                
                 // Sort levels
                 match (spec.column_index.get(), spec.sort_direction) {
                     (i @ 1.., SortDirection::Descending) => {
@@ -264,34 +259,36 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                         });
                     }
                 };
-                
-                // Restore previous selection, if any
-                if let Some(display_name) = prev_selection {
-                    state.selected_index = state.levels.iter()
-                        .position(|level| level.display_name == display_name);
-                }
-                
-                // Reapply filter
-                state.filtered_indices = filter_levels(&state.levels, &state.filter.to_lowercase());
             }
             
-            for i in &state.filtered_indices {
-                let level = &state.levels[*i];
-                let is_selected = state.selected_index == Some(*i);
-                
-                if is_selected && scroll_to_selected {
-                    ui.set_scroll_here_y(0.5);
+            let mut multi_select = ui.begin_multi_select_raw(
+                MultiSelectFlags::CLEAR_ON_ESCAPE,
+                None,
+                state.levels.len(),
+            );
+            multi_select.apply_begin_requests_indexed(&mut state.levels);
+            
+            for (i, level) in state.levels.iter().enumerate() {
+                if !level.is_visible {
+                    continue;
                 }
                 
                 ui.table_next_row();
-                ui.table_set_column_index(0);
-                if ui.selectable_config(&level.display_name)
-                    .selected(is_selected)
-                    .flags(SelectableFlags::SPAN_ALL_COLUMNS)
-                    .build()
-                {
-                    state.selected_index.replace(*i);
+                ui.table_next_column();
+                
+                unsafe {
+                    dear_imgui_sys::igSetNextItemSelectionUserData(i as dear_imgui_sys::ImGuiSelectionUserData);
                 }
+                
+                if scroll_to == Some(i) {
+                    ui.set_scroll_here_y(0.5);
+                    ui.set_keyboard_focus_here();
+                }
+                
+                ui.selectable_config(&level.display_name)
+                    .selected(level.is_selected)
+                    .flags(SelectableFlags::SPAN_ALL_COLUMNS)
+                    .build();
                 
                 if !ui.is_item_visible() {
                     continue;
@@ -315,6 +312,8 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                     ui.text(value_display);
                 }
             }
+            
+            multi_select.end().apply_requests_indexed(&mut state.levels);
         });
     }
 }
@@ -329,7 +328,7 @@ fn count_screens(level: &mut LevelListItem) {
     }
 }
 
-fn list_levels(worlds_dir: &Path) -> anyhow::Result<Vec<LevelListItem>> {
+fn list_levels(worlds_dir: &Path) -> anyhow::Result<LevelList> {
     let mut levels = Vec::new();
     
     for entry in fs::read_dir(worlds_dir)? {
@@ -348,6 +347,8 @@ fn list_levels(worlds_dir: &Path) -> anyhow::Result<Vec<LevelListItem>> {
         }
         
         let level = LevelListItem {
+            is_visible: true,
+            is_selected: false,
             abs_path: std::path::absolute(level_path)?,
             search_name: level_name.to_lowercase(),
             display_name: level_name,
@@ -357,15 +358,16 @@ fn list_levels(worlds_dir: &Path) -> anyhow::Result<Vec<LevelListItem>> {
         levels.push(level);
     }
     
-    Ok(levels)
+    Ok(LevelList(levels))
 }
 
-fn filter_levels(levels: &[LevelListItem], filter: &str) -> Vec<usize> {
-    levels.iter()
-        .enumerate()
-        .filter(|(_, level)| level.search_name.contains(filter))
-        .map(|(i, _)| i)
-        .collect()
+fn filter_levels(levels: &mut [LevelListItem], filter: &str) {
+    for level in levels {
+        level.is_visible = level.search_name.contains(filter);
+        if !level.is_visible {
+            level.is_selected = false;
+        }
+    }
 }
 
 fn percent_to_string(percent: f64) -> String {
@@ -374,5 +376,82 @@ fn percent_to_string(percent: f64) -> String {
     }
     else {
         format!("{percent:.1}%")
+    }
+}
+
+impl LevelList {
+    pub fn get_first_selected_index(&self) -> Option<usize> {
+        self.0.iter().position(|level| level.is_selected)
+    }
+    
+    pub fn get_unfiltered_index_first(&self) -> Option<usize> {
+        self.0.iter().position(|level| level.is_visible)
+    }
+    
+    pub fn get_unfiltered_index_last(&self) -> Option<usize> {
+        self.0.iter().rposition(|level| level.is_visible)
+    }
+    
+    pub fn get_unfiltered_index_before(&self, index: usize) -> Option<usize> {
+        self.0[..index].iter().rposition(|level| level.is_visible)
+    }
+    
+    pub fn get_unfiltered_index_after(&self, index: usize) -> Option<usize> {
+        self.0[index + 1..].iter()
+            .position(|level| level.is_visible)
+            .map(|i| index + 1 + i)
+    }
+    
+    pub fn set_selected_index(&mut self, index: usize) {
+        for level in &mut self.0 {
+            level.is_selected = false;
+        }
+        self.0[index].is_selected = true;
+    }
+}
+
+impl<'a> IntoIterator for &'a LevelList {
+    type Item = &'a LevelListItem;
+    type IntoIter = std::slice::Iter<'a, LevelListItem>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut LevelList {
+    type Item = &'a mut LevelListItem;
+    type IntoIter = std::slice::IterMut<'a, LevelListItem>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl Deref for LevelList {
+    type Target = Vec<LevelListItem>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for LevelList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl MultiSelectIndexStorage for LevelList {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn is_selected(&self, index: usize) -> bool {
+        self.0[index].is_selected
+    }
+
+    fn set_selected(&mut self, index: usize, selected: bool) {
+        self.0[index].is_selected = selected;
     }
 }
