@@ -120,6 +120,13 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
                     ui.table_set_column_index(i);
                     let name = ui.table_get_column_name(i);
                     let _id = ui.push_id(i);
+                    match TABLE_COLS[i].1 {
+                        ColumnType::Count | ColumnType::Percent => {
+                            let [width, _] = ui.calc_text_size(name);
+                            ui.align_next_item_right(width);
+                        }
+                        _ => {}
+                    };
                     ui.table_header(name)
                 }
                 
@@ -291,16 +298,6 @@ fn measure_table_cells(ui: &Ui, cells: &[String], fonts: &Fonts) -> (f32, [f32; 
     let total_width_of_padding = N_TABLE_COLS as f32 * 2.0 * unsafe { ui.style().cell_padding()[0] };
     
     let table_width = total_width_of_columns + total_width_of_borders + total_width_of_padding;
-    
-    // Find the widest cell in each column
-    // for _y in 0..N_TABLE_ROWS {
-    //     for x in 0..N_TABLE_COLS {
-    //         let cell_text = &cells[i];
-    //         let cell_width = ui.calc_text_size(cell_text)[0] + cell_padding;
-    //         col_widths[x] = f32::max(col_widths[x], cell_width);
-    //         i += 1;
-    //     }
-    // }
     
     (table_width, col_widths)
 }
