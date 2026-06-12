@@ -1,6 +1,6 @@
 use std::{fs, path::{Path, PathBuf}};
 
-use imgui_app::dear_imgui_rs::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui, table::SortDirection};
+use imgui_app::{ImguiExt, dear_imgui_rs::{Key, SelectableFlags, StyleColor, StyleVar, TableColumnFlags, TableColumnSetup, TableColumnWidth, TableFlags, TableSizingPolicy, Ui, table::SortDirection}};
 
 use crate::{analysis::{LevelMetrics, Metric, detailed_count_file}, widgets::error_display_with_headline};
 
@@ -21,6 +21,7 @@ pub struct BrowsingState {
     filter: String,
     exclude_duplicates: bool,
     invert: bool,
+    show_percentages: bool,
 }
 
 impl State {
@@ -62,6 +63,7 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
                         filter: String::new(),
                         exclude_duplicates: false,
                         invert: false,
+                        show_percentages: false,
                     };
                     *state = State::Browsing(browsing_state);
                 }
@@ -81,7 +83,7 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
     }
 }
 
-pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Extras) {  
+pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extras) {  
     let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
     
     // Filter input
@@ -128,10 +130,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
     let mut invalidate_sort = false;
 
     ui.same_line();
-    ui.checkbox("Show percentages", &mut false);
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Egu");
-    }
+    ui.checkbox("Show percentages", &mut state.show_percentages);
     
     ui.same_line();
     if ui.checkbox("Exclude exact duplicates", &mut state.exclude_duplicates) {
@@ -148,7 +147,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
     }
     
     ui.same_line();
-    if ui.checkbox("Invert", &mut state.invert) {
+    if ui.checkbox("Invert counts", &mut state.invert) {
         invalidate_sort = true;
     }
     
@@ -206,7 +205,6 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
         let mut table_builder = ui.table("##LevelsTable")
             .flags(TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y)
             .sizing_policy(TableSizingPolicy::FixedFit)
-            // .outer_size([-sidebar_width, 0.0])
             .outer_size([-1.0, 0.0])
             .add_column(TableColumnSetup {
                 name: "Level",
@@ -300,9 +298,21 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, _ex: imgui_app::Ext
                 }
                 
                 let Some(metrics) = &level.metrics else { continue };
+                let _font = ui.push_font(ex.fonts.mono);
                 for metric in metric_columns {
                     ui.table_next_column();
-                    ui.text(metrics.get(metric, state.exclude_duplicates).to_string());
+                    let value = metrics.get(metric, state.exclude_duplicates);
+                    let value_display =
+                        if state.show_percentages {
+                            let percent = value as f64 / metrics.total.n_total as f64 * 100.0;
+                            percent_to_string(percent)
+                        }
+                        else {
+                            value.to_string()
+                        };
+                    let [width, _] = ui.calc_text_size(&value_display);
+                    ui.align_next_item_right(width);
+                    ui.text(value_display);
                 }
             }
         });
@@ -356,4 +366,13 @@ fn filter_levels(levels: &[LevelListItem], filter: &str) -> Vec<usize> {
         .filter(|(_, level)| level.search_name.contains(filter))
         .map(|(i, _)| i)
         .collect()
+}
+
+fn percent_to_string(percent: f64) -> String {
+    if percent == 100.0 {
+        String::from("100%")
+    }
+    else {
+        format!("{percent:.1}%")
+    }
 }
