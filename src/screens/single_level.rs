@@ -1,11 +1,11 @@
 use std::{ffi::OsString, fs::File, io::{BufReader, Read, Seek, SeekFrom}, path::PathBuf};
 
 use anyhow::Result;
-use imgui_app::{Fonts, ImguiCursorExt, ImguiExt};
+use imgui_app::{Fonts, ImguiExt};
 use imgui_app::dear_imgui_rs::{TableFlags, TableSizingPolicy, Ui};
 use libks::{knytt_bin::KnyttBinHeader, map_bin::parse_map_gzipped};
 
-use crate::{analysis::{LevelMetrics, Metric, detailed_count_file, detailed_count_screen_data, parse_ocos}, widgets::{error_display_with_headline, text_centered}};
+use crate::{analysis::{AnalysisFlags, LevelMetrics, Metric, detailed_metrics_from_file, detailed_metrics_from_screen_data, parse_ocos}, widgets::{error_display_with_headline, text_centered}};
 
 pub enum State {
     Processing {
@@ -17,6 +17,8 @@ pub enum State {
     },
     Report {
         file_name: String,
+        metrics: LevelMetrics,
+        flags: AnalysisFlags,
         table_cells: Vec<String>,
         table_width: f32,
         col_widths: [f32; N_TABLE_COLS],
@@ -77,10 +79,13 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
         State::Processing { source } => {
             match count_screens(source) {
                 Ok(metrics) => {
-                    let table_cells = make_table_cells(&metrics);
+                    let flags = AnalysisFlags::IgnoreLiquids;
+                    let table_cells = make_table_cells(&metrics, flags);
                     let (table_width, col_widths) = measure_table_cells(ui, &table_cells, &ex.fonts);
                     *state = State::Report {
                         file_name: source.file_name(),
+                        metrics,
+                        flags,
                         table_cells,
                         table_width,
                         col_widths,
@@ -98,16 +103,15 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
             text_centered(ui, file_name);
             error_display_with_headline(ui, "An error occurred while processing the file:", error);
         }
-        State::Report { file_name, table_cells, table_width, col_widths } => {
+        State::Report { file_name, metrics, flags, table_cells, table_width, col_widths } => {
             text_centered(ui, file_name);
             
-            let table_x = f32::round((ui.get_content_region_avail()[0] - *table_width) / 2.0);
-            ui.move_cursor_right(table_x);
+            ui.align_next_item_center(*table_width);
             let _table_alignment_group = ui.begin_group();
+            
             let mut table_builder = ui.table("##MetricsTable")
                 .flags(TableFlags::BORDERS | TableFlags::NO_HOST_EXTEND_X)
                 .sizing_policy(TableSizingPolicy::FixedFit);
-            
             for (i, (label, _)) in TABLE_COLS.iter().enumerate() {
                 table_builder = table_builder.column(*label)
                     .width(col_widths[i])
@@ -146,19 +150,27 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
                     }
                 }
             });
-
-            ui.checkbox("Ignore water", &mut false);
+            
+            let mut invalidate_flags = false;
+            let mut ignore_liquids = flags.contains(AnalysisFlags::IgnoreLiquids);
+            ui.checkbox("Ignore liquids", &mut ignore_liquids);
+            if ui.is_item_edited() {
+                flags.set(AnalysisFlags::IgnoreLiquids, ignore_liquids);
+                invalidate_flags = true;
+            }
+            
+            if invalidate_flags {
+                *table_cells = make_table_cells(metrics, *flags);
+                (*table_width, *col_widths) = measure_table_cells(ui, table_cells, &ex.fonts);
+            }
         }
     }
 }
 
 fn count_screens(source: &Source) -> Result<LevelMetrics> {
-    let config = crate::analysis::Config {
-        harmful_liquids_are_interactive: false,
-    };
     match source {
         Source::MapBin(path) => {
-            let metrics = detailed_count_file(&path, config)?;
+            let metrics = detailed_metrics_from_file(&path)?;
             Ok(metrics)
         }
         Source::KnyttBin(path) => {
@@ -209,7 +221,7 @@ fn count_screens(source: &Source) -> Result<LevelMetrics> {
                     std::collections::HashMap::new()
                 };
             
-            let metrics = detailed_count_screen_data(&screens, &ocos, config);
+            let metrics = detailed_metrics_from_screen_data(&screens, &ocos);
             Ok(metrics)
         }
     }
@@ -226,7 +238,7 @@ fn read_from_knytt_bin<R: Read + Seek>(
     Ok(())
 }
 
-fn percent_to_string(percent: f64) -> String {
+fn percent_to_string(percent: f32) -> String {
     if percent == 100.0 {
         String::from("100%")
     }
@@ -235,17 +247,17 @@ fn percent_to_string(percent: f64) -> String {
     }
 }
 
-fn make_table_cells(metrics: &LevelMetrics) -> Vec<String> {
+fn make_table_cells(metrics: &LevelMetrics, flags: AnalysisFlags) -> Vec<String> {
     let mut cells = Vec::with_capacity(N_TABLE_ROWS * N_TABLE_COLS);
+    let grand_total = metrics.grand_total() as f32;
     
     for metric in TABLE_ROWS {
-        let grand_total = metrics.total.n_total as f64;
-        let total = metrics.get(metric, false);
-        let total_percent = total as f64 / grand_total * 100.0;
-        let unique = metrics.get(metric, true);
-        let unique_percent = unique as f64 / grand_total * 100.0;
+        let total = metrics.count(metric, flags);
+        let total_percent = metrics.percent(metric, flags);
+        let unique = metrics.count(metric, flags | AnalysisFlags::Unique);
+        let unique_percent = metrics.percent(metric, flags | AnalysisFlags::Unique);
         let duplicates = total - unique;
-        let duplicates_percent = duplicates as f64 / grand_total * 100.0;
+        let duplicates_percent = duplicates as f32 / grand_total * 100.0;
         
         cells.push(metric.to_string());
         cells.push(total.to_string());
@@ -262,9 +274,9 @@ fn make_table_cells(metrics: &LevelMetrics) -> Vec<String> {
 fn measure_table_cells(ui: &Ui, cells: &[String], fonts: &Fonts) -> (f32, [f32; N_TABLE_COLS]) {
     let font = ui.push_font(fonts.mono);
     let mut col_width_by_type = [
-        0.0, // ColumnType::Label
-        ui.calc_text_size("9999999")[0],
-        ui.calc_text_size("99.9%")[0],
+        0.0,                             // ColumnType::Label
+        ui.calc_text_size("9999999")[0], // ColumnType::Count
+        ui.calc_text_size("99.9%")[0],   // ColumnType::Percent
     ];
     drop(font);
     

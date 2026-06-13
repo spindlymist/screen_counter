@@ -1,4 +1,4 @@
-use std::{fs, ops::{Deref, DerefMut}, path::{Path, PathBuf}};
+use std::{cmp::Ordering, fs, ops::{Deref, DerefMut}, path::{Path, PathBuf}};
 
 use imgui_app::{ImguiExt, dear_imgui_rs};
 use dear_imgui_rs::{
@@ -18,7 +18,7 @@ use dear_imgui_rs::{
 };
 use dear_imgui_rs::sys as dear_imgui_sys;
 
-use crate::{analysis::{LevelMetrics, Metric, detailed_count_file}, widgets::error_display_with_headline};
+use crate::{analysis::{AnalysisFlags, LevelMetrics, Metric, detailed_metrics_from_file}, widgets::error_display_with_headline};
 
 pub enum State {
     Enumerating {
@@ -33,9 +33,10 @@ pub enum State {
 pub struct BrowsingState {
     levels: LevelList,
     filter: String,
-    exclude_duplicates: bool,
-    invert: bool,
+    invert_counts: bool,
     show_percentages: bool,
+    lock_sort: bool,
+    flags: AnalysisFlags,
 }
 
 impl State {
@@ -59,14 +60,6 @@ pub struct LevelListItem {
     error: Option<anyhow::Error>,
 }
 
-impl LevelListItem {
-    pub fn sort_rank(&self, metric: Metric, unique: bool) -> usize {
-        self.metrics.as_ref()
-            .map(|metrics| metrics.get(metric, unique))
-            .unwrap_or(0)
-    }
-}
-
 pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
     match state {
         State::Enumerating { ks_path } => {
@@ -76,9 +69,10 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
                     let browsing_state = BrowsingState {
                         levels,
                         filter: String::new(),
-                        exclude_duplicates: false,
-                        invert: false,
+                        invert_counts: false,
                         show_percentages: false,
+                        lock_sort: false,
+                        flags: AnalysisFlags::IgnoreLiquids,
                     };
                     *state = State::Browsing(browsing_state);
                 }
@@ -137,24 +131,40 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
 
     ui.same_line();
     ui.checkbox("Show percentages", &mut state.show_percentages);
-    
-    ui.same_line();
-    if ui.checkbox("Exclude exact duplicates", &mut state.exclude_duplicates) {
+    if ui.is_item_edited() {
         invalidate_sort = true;
     }
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Egu");
-    }
     
     ui.same_line();
-    ui.checkbox("Ignore water", &mut true);
-    if ui.is_item_hovered() {
-        ui.tooltip_text("Egu");
-    }
-    
-    ui.same_line();
-    if ui.checkbox("Invert counts", &mut state.invert) {
+    ui.checkbox("Lock sort", &mut state.lock_sort);
+    if ui.is_item_edited() {
         invalidate_sort = true;
+    }
+    
+    ui.same_line();
+    ui.checkbox("Invert counts", &mut state.invert_counts);
+    if ui.is_item_edited() {
+        invalidate_sort = true;
+    }
+    
+    ui.same_line();
+    let mut exclude_duplicates = state.flags.contains(AnalysisFlags::Unique);
+    ui.checkbox("Exclude exact duplicates", &mut exclude_duplicates);
+    if ui.is_item_edited() {
+        state.flags.set(AnalysisFlags::Unique, exclude_duplicates);
+        invalidate_sort = true;
+    }
+    
+    ui.same_line();
+    let mut ignore_liquids = state.flags.contains(AnalysisFlags::IgnoreLiquids);
+    ui.checkbox("Ignore liquids", &mut ignore_liquids);
+    if ui.is_item_edited() {
+        state.flags.set(AnalysisFlags::IgnoreLiquids, ignore_liquids);
+        invalidate_sort = true;
+    }
+    
+    if state.lock_sort {
+        invalidate_sort = false;
     }
     
     // Keyboard controls
@@ -192,7 +202,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
         Metric::Interactive,
         Metric::Collision,
     ];
-    if state.invert {
+    if state.invert_counts {
         for metric in &mut metric_columns {
             metric.invert();
         }
@@ -228,24 +238,17 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                 ui.table_header(name)
             }
             
-            if let Some(specs) = ui.table_get_sort_specs()
+            if let Some(mut specs) = ui.table_get_sort_specs()
                 && (specs.is_dirty() || invalidate_sort)
                 && let Some(spec) = specs.iter().next()
             {
                 // Sort levels
                 match (spec.column_index.get(), spec.sort_direction) {
-                    (i @ 1.., SortDirection::Descending) => {
+                    (i @ 1.., sort_order) => {
                         let metric = metric_columns[i - 1];
+                        let descending = sort_order == SortDirection::Descending;
                         state.levels.sort_by(|a, b| {
-                            b.sort_rank(metric, state.exclude_duplicates)
-                                .cmp(&a.sort_rank(metric, state.exclude_duplicates))
-                        });
-                    }
-                    (i @ 1.., _) => {
-                        let metric = metric_columns[i - 1];
-                        state.levels.sort_by(|a, b| {
-                            a.sort_rank(metric, state.exclude_duplicates)
-                                .cmp(&b.sort_rank(metric, state.exclude_duplicates))
+                            compare_level_list_items(a, b, metric, state.flags, state.show_percentages, descending)
                         });
                     }
                     (_, SortDirection::Descending) => {
@@ -259,6 +262,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                         });
                     }
                 };
+                specs.clear_dirty();
             }
             
             let mut multi_select = ui.begin_multi_select_raw(
@@ -298,18 +302,18 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                 let _font = ui.push_font(ex.fonts.mono);
                 for metric in metric_columns {
                     ui.table_next_column();
-                    let value = metrics.get(metric, state.exclude_duplicates);
-                    let value_display =
+                    let cell_text =
                         if state.show_percentages {
-                            let percent = value as f64 / metrics.total.n_total as f64 * 100.0;
+                            let percent = metrics.percent(metric, state.flags);
                             percent_to_string(percent)
                         }
                         else {
-                            value.to_string()
+                            let count = metrics.count(metric, state.flags);
+                            count.to_string()
                         };
-                    let [width, _] = ui.calc_text_size(&value_display);
+                    let [width, _] = ui.calc_text_size(&cell_text);
                     ui.align_next_item_right(width);
-                    ui.text(value_display);
+                    ui.text(cell_text);
                 }
             }
             
@@ -319,10 +323,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
 }
 
 fn count_screens(level: &mut LevelListItem) {
-    let config = crate::analysis::Config {
-        harmful_liquids_are_interactive: false,
-    };
-    match detailed_count_file(&level.abs_path.join("Map.bin"), config) {
+    match detailed_metrics_from_file(&level.abs_path.join("Map.bin")) {
         Ok(metrics) => level.metrics = Some(metrics),
         Err(err) => level.error = Some(err.into())
     }
@@ -370,12 +371,39 @@ fn filter_levels(levels: &mut [LevelListItem], filter: &str) {
     }
 }
 
-fn percent_to_string(percent: f64) -> String {
+fn percent_to_string(percent: f32) -> String {
     if percent == 100.0 {
         String::from("100%")
     }
     else {
         format!("{percent:.1}%")
+    }
+}
+
+fn compare_level_list_items(
+    a: &LevelListItem,
+    b: &LevelListItem,
+    metric: Metric,
+    flags: AnalysisFlags,
+    by_percentage: bool,
+    descending: bool,
+) -> Ordering {
+    match (&a.metrics, &b.metrics) {
+        (Some(metrics_a), Some(metrics_b)) => {
+            let ordering =
+                if by_percentage {
+                    metrics_a.percent(metric, flags)
+                        .total_cmp(&metrics_b.percent(metric, flags))
+                }
+                else {
+                    metrics_a.count(metric, flags)
+                        .cmp(&metrics_b.count(metric, flags))
+                };
+            if descending { ordering.reverse() } else { ordering }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal
     }
 }
 

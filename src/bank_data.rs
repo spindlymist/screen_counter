@@ -8,7 +8,8 @@ pub enum ObjectKind {
     Solid,
     Interactive,
     Harmful,
-    Liquid,
+    LiquidSolid,
+    LiquidHarmful,
     Custom,
     Other,
 }
@@ -85,6 +86,37 @@ pub const BANK0: [ObjectKind; BANK0_LEN as usize] = [
     ObjectKind::Other, // 0-47
     ObjectKind::Other, // 0-48
     ObjectKind::Other, // 0-49
+];
+
+pub const BANK1: [ObjectKind; BANK1_LEN as usize] = [
+    ObjectKind::None, // 2-0
+    ObjectKind::LiquidHarmful, // 2-1
+    ObjectKind::LiquidHarmful, // 2-2
+    ObjectKind::Other, // 2-3
+    ObjectKind::Other, // 2-4
+    ObjectKind::LiquidHarmful, // 2-5
+    ObjectKind::Other, // 2-6
+    ObjectKind::LiquidSolid, // 2-7
+    ObjectKind::LiquidSolid, // 2-8
+    ObjectKind::LiquidSolid, // 2-9
+    ObjectKind::LiquidHarmful, // 2-10
+    ObjectKind::LiquidSolid, // 2-11
+    ObjectKind::LiquidHarmful, // 2-12
+    ObjectKind::Other, // 2-13
+    ObjectKind::LiquidHarmful, // 2-14
+    ObjectKind::Other, // 2-15
+    ObjectKind::Other, // 2-16
+    ObjectKind::LiquidSolid, // 2-17
+    ObjectKind::Other, // 2-18
+    ObjectKind::LiquidHarmful, // 2-19
+    ObjectKind::Other, // 2-20
+    ObjectKind::LiquidSolid, // 2-21
+    ObjectKind::LiquidHarmful, // 2-22
+    ObjectKind::Other, // 2-23
+    ObjectKind::LiquidSolid, // 2-24
+    ObjectKind::Other, // 2-25
+    ObjectKind::Other, // 2-26
+    ObjectKind::Other, // 2-27
 ];
 
 pub const BANK2: [ObjectKind; BANK2_LEN as usize] = [

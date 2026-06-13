@@ -1,26 +1,33 @@
 use std::{collections::{HashMap, HashSet}, fmt, path::Path, str::FromStr};
 
 use anyhow::Result;
+use bitflags::bitflags;
 use libks::{map_bin::{AssetIds, LayerData, ScreenData, Tile, parse_map_file}, world_ini::load_ini};
 use libks_ini::edit::{Ini, LogicalSection};
 
 use crate::bank_data::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LevelMetrics {
-    pub total: LevelMetricsSet,
-    pub unique: LevelMetricsSet,
+    pub permutations: MetricsPermutations,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LevelMetricsSet {
-    pub n_total: usize,
-    pub n_empty: usize,
-    pub n_nonempty: usize,
-    pub n_interactive: usize,
-    pub n_noninteractive: usize,
-    pub n_collision: usize,
-    pub n_collisionless: usize,
+    pub n_total: u32,
+    pub n_empty: u32,
+    pub n_nonempty: u32,
+    pub n_interactive: u32,
+    pub n_noninteractive: u32,
+    pub n_collision: u32,
+    pub n_collisionless: u32,
+    pub percent_total: f32,
+    pub percent_empty: f32,
+    pub percent_nonempty: f32,
+    pub percent_interactive: f32,
+    pub percent_noninteractive: f32,
+    pub percent_collision: f32,
+    pub percent_collisionless: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +78,7 @@ impl fmt::Display for Metric {
 }
 
 impl LevelMetricsSet {
-    pub fn get(&self, metric: Metric) -> usize {
+    pub fn count(&self, metric: Metric) -> u32 {
         match metric {
             Metric::Total => self.n_total,
             Metric::Empty => self.n_empty,
@@ -82,12 +89,33 @@ impl LevelMetricsSet {
             Metric::Collisionless => self.n_collisionless,
         }
     }
+    
+    pub fn percent(&self, metric: Metric) -> f32 {
+        match metric {
+            Metric::Total => self.percent_total,
+            Metric::Empty => self.percent_empty,
+            Metric::Nonempty => self.percent_nonempty,
+            Metric::Interactive => self.percent_interactive,
+            Metric::Noninteractive => self.percent_noninteractive,
+            Metric::Collision => self.percent_collision,
+            Metric::Collisionless => self.percent_collisionless,
+        }
+    }
 }
 
 impl LevelMetrics {
-    pub fn get(&self, metric: Metric, unique: bool) -> usize {
-        let metric_set = if unique { &self.unique } else { &self.total };
-        metric_set.get(metric)
+    pub fn count(&self, metric: Metric, flags: AnalysisFlags) -> u32 {
+        let metrics = &self.permutations[flags.bits() as usize];
+        metrics.count(metric)
+    }
+    
+    pub fn percent(&self, metric: Metric, flags: AnalysisFlags) -> f32 {
+        let metrics = &self.permutations[flags.bits() as usize];
+        metrics.percent(metric)
+    }
+    
+    pub fn grand_total(&self) -> u32 {
+        self.permutations[0].n_total
     }
 }
 
@@ -95,16 +123,27 @@ struct ScreenMetrics {
     has_background_tiles: bool,
     has_collision_tiles: bool,
     has_objects: bool,
-    has_liquids: bool,
     has_solid_objects: bool,
     has_interactive_objects: bool,
     has_harmful_objects: bool,
+    has_solid_liquids: bool,
+    has_harmful_liquids: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Config {
-    pub harmful_liquids_are_interactive: bool,
+bitflags! {
+    #[derive(Clone, Copy)]
+    pub struct AnalysisFlags: u8 {
+        const Unique        = 1 << 0;
+        const IgnoreLiquids = 1 << 1;
+    }
 }
+
+impl AnalysisFlags {
+    const MAX: u8 = Self::all().bits();
+    const N_PERMUTATIONS: usize = Self::MAX as usize + 1;
+}
+
+type MetricsPermutations = [LevelMetricsSet; AnalysisFlags::N_PERMUTATIONS];
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ScreenSignature<'a> {
@@ -121,7 +160,7 @@ impl<'a> From<&'a ScreenData> for ScreenSignature<'a> {
     }
 }
 
-pub fn detailed_count_file(path: &Path, config: Config) -> Result<LevelMetrics> {
+pub fn detailed_metrics_from_file(path: &Path) -> Result<LevelMetrics> {
     let screens = parse_map_file(path)?;
     
     let ini_path = path.with_file_name("World.ini");
@@ -134,71 +173,78 @@ pub fn detailed_count_file(path: &Path, config: Config) -> Result<LevelMetrics> 
             std::collections::HashMap::new()
         };
     
-    let metrics = detailed_count_screen_data(&screens, &ocos, config);
+    let metrics = detailed_metrics_from_screen_data(&screens, &ocos);
     Ok(metrics)
 }
 
-pub fn detailed_count_screen_data(
-    screens: &[ScreenData],
-    ocos: &HashMap<Tile, Tile>,
-    config: Config
-) -> LevelMetrics {
-    let mut total = LevelMetricsSet::default();
-    let mut unique = LevelMetricsSet::default();
+pub fn detailed_metrics_from_screen_data(screens: &[ScreenData], ocos: &HashMap<Tile, Tile>) -> LevelMetrics {
+    let mut permutations: MetricsPermutations = unsafe { std::mem::zeroed() };
     let mut screens_seen = HashSet::<ScreenSignature>::new();
     
     for screen in screens {
         let signature = ScreenSignature::from(screen);
         let is_unique = screens_seen.insert(signature);
-        let screen_metrics = calc_screen_metrics(screen, ocos, &config);
+        let screen_metrics = calc_screen_metrics(screen, ocos);
         
-        if screen_metrics.has_background_tiles
-            || screen_metrics.has_collision_tiles
-            || screen_metrics.has_objects
-        {
-            total.n_nonempty += 1;
-            if is_unique { unique.n_nonempty += 1; }
-        }
-        else {
-            total.n_empty += 1;
-            if is_unique { unique.n_empty += 1; }
-        }
-        
-        if screen_metrics.has_collision_tiles
-            || screen_metrics.has_solid_objects
-        {
-            total.n_collision += 1;
-            if is_unique { unique.n_collision += 1; }
-        }
-        else {
-            total.n_collisionless += 1;
-            if is_unique { unique.n_collisionless += 1; }
-        }
-        
-        if screen_metrics.has_collision_tiles
-            || screen_metrics.has_solid_objects
-            || screen_metrics.has_interactive_objects
-            || screen_metrics.has_harmful_objects
-        {
-            total.n_interactive += 1;
-            if is_unique { unique.n_interactive += 1; }
-        }
-        else {
-            total.n_noninteractive += 1;
-            if is_unique { unique.n_noninteractive += 1; }
+        for (i, metrics) in permutations.iter_mut().enumerate() {
+            let flags = AnalysisFlags::from_bits_retain(i as u8);
+            
+            if !is_unique && flags.contains(AnalysisFlags::Unique) {
+                continue;
+            }
+            
+            let has_content = screen_metrics.has_background_tiles
+                || screen_metrics.has_collision_tiles
+                || screen_metrics.has_objects;
+            if has_content {
+                metrics.n_nonempty += 1;
+            }
+            else {
+                metrics.n_empty += 1;
+            }
+            
+            let has_collision = screen_metrics.has_collision_tiles
+                || screen_metrics.has_solid_objects
+                || (screen_metrics.has_solid_liquids && !flags.contains(AnalysisFlags::IgnoreLiquids));
+            if has_collision {
+                metrics.n_collision += 1;
+            }
+            else {
+                metrics.n_collisionless += 1;
+            }
+            
+            let has_interaction = has_collision
+                || screen_metrics.has_interactive_objects
+                || screen_metrics.has_harmful_objects
+                || (screen_metrics.has_harmful_liquids && !flags.contains(AnalysisFlags::IgnoreLiquids));
+            if has_interaction {
+                metrics.n_interactive += 1;
+            }
+            else {
+                metrics.n_noninteractive += 1;
+            }
+            
+            metrics.n_total += 1;
         }
     }
     
-    total.n_total = screens.len();
-    unique.n_total = screens_seen.len();
-    
+    let grand_total = permutations[0].n_total as f32;
+    for metrics in &mut permutations {
+        metrics.percent_total = metrics.n_total as f32 / grand_total * 100.0;
+        metrics.percent_empty = metrics.n_empty as f32 / grand_total * 100.0;
+        metrics.percent_nonempty = metrics.n_nonempty as f32 / grand_total * 100.0;
+        metrics.percent_interactive = metrics.n_interactive as f32 / grand_total * 100.0;
+        metrics.percent_noninteractive = metrics.n_noninteractive as f32 / grand_total * 100.0;
+        metrics.percent_collision = metrics.n_collision as f32 / grand_total * 100.0;
+        metrics.percent_collisionless = metrics.n_collisionless as f32 / grand_total * 100.0;
+    }
+
     LevelMetrics {
-        total,
-        unique,
+        permutations,
     }
 }
 
-fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>, config: &Config) -> ScreenMetrics {
+fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>) -> ScreenMetrics {
     let background_layers = &screen.layers[..3];
     let collision_layer = &screen.layers[3];
     let object_layers = &screen.layers[4..];
@@ -216,7 +262,8 @@ fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>, config: 
     let mut has_solid_objects = false;
     let mut has_interactive_objects = false;
     let mut has_harmful_objects = false;
-    let mut has_liquids = false;
+    let mut has_harmful_liquids = false;
+    let mut has_solid_liquids = false;
     
     for tile in object_layers.iter()
         .flat_map(|layer| layer.0.iter())
@@ -235,7 +282,8 @@ fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>, config: 
             ObjectKind::Solid => has_solid_objects = true,
             ObjectKind::Interactive => has_interactive_objects = true,
             ObjectKind::Harmful => has_harmful_objects = true,
-            ObjectKind::Liquid => has_liquids = true,
+            ObjectKind::LiquidSolid => has_solid_liquids = true,
+            ObjectKind::LiquidHarmful => has_harmful_liquids = true,
             ObjectKind::Custom => {},
             ObjectKind::Other => {},
         }
@@ -245,10 +293,11 @@ fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>, config: 
         has_background_tiles,
         has_collision_tiles,
         has_objects,
-        has_liquids,
         has_solid_objects,
         has_interactive_objects,
         has_harmful_objects,
+        has_solid_liquids,
+        has_harmful_liquids,
     }
 }
 
@@ -258,8 +307,7 @@ fn classify_object(tile: &Tile, ocos: &HashMap<Tile, Tile>) -> ObjectKind {
         Tile(0, i @ 1..BANK0_LEN) => BANK0[*i as usize],
         Tile(0, 247) => ObjectKind::Other,
         Tile(0, 248..=255) => ObjectKind::Interactive,
-        Tile(1, 1..=24) => ObjectKind::Liquid,
-        Tile(1, 25..BANK1_LEN) => ObjectKind::Other,
+        Tile(1, i @ 1..BANK1_LEN) => BANK1[*i as usize],
         Tile(2, i @ 1..BANK2_LEN) => BANK2[*i as usize],
         Tile(3, i @ 1..BANK3_LEN) => BANK3[*i as usize],
         Tile(4, 1..BANK4_LEN) => ObjectKind::Harmful,

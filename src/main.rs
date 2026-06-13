@@ -32,10 +32,14 @@ enum Screen {
 fn main() -> Result<()> {
     env_logger::init();
     
-    let platform = platform_init("Screen Counter", (1024, 768))?;
+    let mut app = init_app();
+    let window_size = match &app.screen {
+        Screen::SingleLevel(_) => (640, 260),
+        _ => (1024, 768),
+    };
+    let platform = platform_init("Screen Counter", window_size)?;
     let renderer = renderer_init(&platform.window, platform.window.size())?;
     let imgui = imgui_init(platform, renderer);
-    let mut app = init_app();
     
     run(imgui, |ui, ex| {
         let (width, height) = ex.window.size();

@@ -1845,6 +1845,7 @@ name = "screen_counter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bitflags",
  "cargo-build",
  "cc",
  "env_logger",
