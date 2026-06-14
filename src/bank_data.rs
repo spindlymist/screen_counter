@@ -115,8 +115,8 @@ pub const BANK1: [ObjectKind; BANK1_LEN as usize] = [
     ObjectKind::Other, // 2-23
     ObjectKind::LiquidSolid, // 2-24
     ObjectKind::Other, // 2-25
-    ObjectKind::Other, // 2-26
-    ObjectKind::Other, // 2-27
+    ObjectKind::Interactive, // 2-26
+    ObjectKind::Interactive, // 2-27
 ];
 
 pub const BANK2: [ObjectKind; BANK2_LEN as usize] = [
