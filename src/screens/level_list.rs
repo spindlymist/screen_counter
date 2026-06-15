@@ -1,6 +1,6 @@
-use std::{cmp::Ordering, fs, ops::{Deref, DerefMut}, path::{Path, PathBuf}};
+use std::{borrow::Cow, cmp::Ordering, fs, ops::{Deref, DerefMut}, path::{Path, PathBuf}};
 
-use imgui_app::{ImguiExt, dear_imgui_rs};
+use imgui_app::{Fonts, ImguiExt, dear_imgui_rs};
 use dear_imgui_rs::{
     Key,
     MultiSelectIndexStorage,
@@ -18,7 +18,12 @@ use dear_imgui_rs::{
 };
 use dear_imgui_rs::sys as dear_imgui_sys;
 
-use crate::{analysis::{AnalysisFlags, LevelMetrics, Metric, detailed_metrics_from_file}, widgets::error_display_with_headline};
+use crate::{
+    analysis::{AnalysisFlags, detailed_metrics_from_file},
+    metrics::{LevelMetrics, Metric},
+    tooltips::*,
+    widgets::{error_display_with_headline, text_centered, tooltip_wrapped},
+};
 
 pub enum State {
     Enumerating {
@@ -37,6 +42,7 @@ pub struct BrowsingState {
     show_percentages: bool,
     lock_sort: bool,
     flags: AnalysisFlags,
+    metric_col_widths: [f32; N_METRIC_COLS],
 }
 
 impl State {
@@ -66,13 +72,15 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
             let worlds_dir = ks_path.join("Worlds");
             match list_levels(&worlds_dir) {
                 Ok(levels) => {
+                    let col_widths = measure_columns(ui, &ex.fonts);
                     let browsing_state = BrowsingState {
                         levels,
                         filter: String::new(),
                         invert_counts: false,
                         show_percentages: false,
-                        lock_sort: false,
+                        lock_sort: true,
                         flags: AnalysisFlags::IgnoreLiquids,
+                        metric_col_widths: col_widths,
                     };
                     *state = State::Browsing(browsing_state);
                 }
@@ -91,6 +99,14 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
         }
     }
 }
+
+const TABLE_METRIC_COLS: [Metric; 4] = [
+    Metric::Total,
+    Metric::Nonempty,
+    Metric::Interactive,
+    Metric::Collision,
+];
+const N_METRIC_COLS: usize = TABLE_METRIC_COLS.len();
 
 pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extras) {  
     let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
@@ -140,6 +156,9 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
     if ui.is_item_edited() {
         invalidate_sort = true;
     }
+    if ui.is_item_hovered() {
+        tooltip_wrapped(ui, TOOLTIP_LOCK_SORT, 0.0);
+    }
     
     ui.same_line();
     ui.checkbox("Invert counts", &mut state.invert_counts);
@@ -154,6 +173,9 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
         state.flags.set(AnalysisFlags::Unique, exclude_duplicates);
         invalidate_sort = true;
     }
+    if ui.is_item_hovered() {
+        tooltip_wrapped(ui, TOOLTIP_EXCLUDE_DUPLICATES, 0.0);
+    }
     
     ui.same_line();
     let mut ignore_liquids = state.flags.contains(AnalysisFlags::IgnoreLiquids);
@@ -161,6 +183,9 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
     if ui.is_item_edited() {
         state.flags.set(AnalysisFlags::IgnoreLiquids, ignore_liquids);
         invalidate_sort = true;
+    }
+    if ui.is_item_hovered() {
+        tooltip_wrapped(ui, TOOLTIP_IGNORE_LIQUIDS, 0.0);
     }
     
     if state.lock_sort {
@@ -196,130 +221,142 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
         scroll_to = Some(new_selected);
     }
     
-    let mut metric_columns = [
-        Metric::Total,
-        Metric::Nonempty,
-        Metric::Interactive,
-        Metric::Collision,
-    ];
+    let mut metric_cols = TABLE_METRIC_COLS.clone();
     if state.invert_counts {
-        for metric in &mut metric_columns {
+        for metric in &mut metric_cols {
             metric.invert();
         }
     }
     
     // Table
-    {
-        const N_COLS: usize = 2;
-        let mut table_builder = ui.table("##LevelsTable")
-            .flags(TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y)
-            .sizing_policy(TableSizingPolicy::FixedFit)
-            .outer_size([-1.0, 0.0])
-            .add_column(TableColumnSetup {
-                name: "Level",
-                flags: TableColumnFlags::NONE,
-                width: Some(TableColumnWidth::Stretch(0.0)),
-                indent: None,
-                user_id: None,
-            });
+    const N_TABLE_COLS: usize = 2;
+    let table_height = ui.get_content_region_avail()[1] - unsafe {
+        ui.style().item_spacing()[1] + ui.text_line_height()
+    };
+    let mut table_builder = ui.table("##LevelsTable")
+        .flags(TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y)
+        .sizing_policy(TableSizingPolicy::FixedFit)
+        .outer_size([-1.0, table_height])
+        .add_column(TableColumnSetup {
+            name: "Level",
+            flags: TableColumnFlags::NONE,
+            width: Some(TableColumnWidth::Stretch(0.0)),
+            indent: None,
+            user_id: None,
+        });
+    
+    for (i, column) in metric_cols.iter().enumerate() {
+        let name = match column.tooltip() {
+            Some(_) => Cow::from(format!("{} {TOOLTIP_SYMBOL}", column.display())),
+            _ => Cow::from(column.display()),
+        };
+        table_builder = table_builder.column(name)
+            .width(state.metric_col_widths[i])
+            .done();
+    }
+    
+    table_builder.build(|ui| {
+        ui.table_setup_scroll_freeze(N_TABLE_COLS, 1);
         
-        for column in &metric_columns {
-            table_builder = table_builder.column(column.display()).done();
-        }
-        
-        table_builder.build(|ui| {
-            ui.table_setup_scroll_freeze(N_COLS, 1);
-            
-            ui.table_next_row();
-            for i in 0..ui.table_get_column_count() {
-                ui.table_set_column_index(i);
-                let name = ui.table_get_column_name(i);
-                let _id = ui.push_id(i);
+        ui.table_next_row();
+        for i in 0..ui.table_get_column_count() {
+            ui.table_set_column_index(i);
+            let name = ui.table_get_column_name(i);
+            let _id = ui.push_id(i);
+            if i > 0 {
+                ui.table_header(name);
+                if let Some(tooltip) = metric_cols[i - 1].tooltip() && ui.is_item_hovered() {
+                    tooltip_wrapped(ui, tooltip, 0.0);
+                }
+            }
+            else {
                 ui.table_header(name)
             }
-            
-            if let Some(mut specs) = ui.table_get_sort_specs()
-                && (specs.is_dirty() || invalidate_sort)
-                && let Some(spec) = specs.iter().next()
-            {
-                // Sort levels
-                match (spec.column_index.get(), spec.sort_direction) {
-                    (i @ 1.., sort_order) => {
-                        let metric = metric_columns[i - 1];
-                        let descending = sort_order == SortDirection::Descending;
-                        state.levels.sort_by(|a, b| {
-                            compare_level_list_items(a, b, metric, state.flags, state.show_percentages, descending)
-                        });
-                    }
-                    (_, SortDirection::Descending) => {
-                        state.levels.sort_by(|a, b| {
-                            b.search_name.cmp(&a.search_name)
-                        });
-                    }
-                    (_, _) => {
-                        state.levels.sort_by(|a, b| {
-                            a.search_name.cmp(&b.search_name)
-                        });
-                    }
-                };
-                specs.clear_dirty();
+        }
+        
+        if let Some(mut specs) = ui.table_get_sort_specs()
+            && (specs.is_dirty() || invalidate_sort)
+            && let Some(spec) = specs.iter().next()
+        {
+            // Sort levels
+            match (spec.column_index.get(), spec.sort_direction) {
+                (i @ 1.., sort_order) => {
+                    let metric = metric_cols[i - 1];
+                    let descending = sort_order == SortDirection::Descending;
+                    state.levels.sort_by(|a, b| {
+                        compare_level_list_items(a, b, metric, state.flags, state.show_percentages, descending)
+                    });
+                }
+                (_, SortDirection::Descending) => {
+                    state.levels.sort_by(|a, b| {
+                        b.search_name.cmp(&a.search_name)
+                    });
+                }
+                (_, _) => {
+                    state.levels.sort_by(|a, b| {
+                        a.search_name.cmp(&b.search_name)
+                    });
+                }
+            };
+            specs.clear_dirty();
+        }
+        
+        let mut multi_select = ui.begin_multi_select_raw(
+            MultiSelectFlags::CLEAR_ON_ESCAPE,
+            None,
+            state.levels.len(),
+        );
+        multi_select.apply_begin_requests_indexed(&mut state.levels);
+        
+        for (i, level) in state.levels.iter().enumerate() {
+            if !level.is_visible {
+                continue;
             }
             
-            let mut multi_select = ui.begin_multi_select_raw(
-                MultiSelectFlags::CLEAR_ON_ESCAPE,
-                None,
-                state.levels.len(),
-            );
-            multi_select.apply_begin_requests_indexed(&mut state.levels);
+            ui.table_next_row();
+            ui.table_next_column();
             
-            for (i, level) in state.levels.iter().enumerate() {
-                if !level.is_visible {
-                    continue;
-                }
-                
-                ui.table_next_row();
+            unsafe {
+                dear_imgui_sys::igSetNextItemSelectionUserData(i as dear_imgui_sys::ImGuiSelectionUserData);
+            }
+            
+            if scroll_to == Some(i) {
+                ui.set_scroll_here_y(0.5);
+                ui.set_keyboard_focus_here();
+            }
+            
+            ui.selectable_config(&level.display_name)
+                .selected(level.is_selected)
+                .flags(SelectableFlags::SPAN_ALL_COLUMNS)
+                .build();
+            
+            if !ui.is_item_visible() {
+                continue;
+            }
+            
+            let Some(metrics) = &level.metrics else { continue };
+            let _font = ui.push_font(ex.fonts.mono);
+            for metric in metric_cols {
                 ui.table_next_column();
-                
-                unsafe {
-                    dear_imgui_sys::igSetNextItemSelectionUserData(i as dear_imgui_sys::ImGuiSelectionUserData);
-                }
-                
-                if scroll_to == Some(i) {
-                    ui.set_scroll_here_y(0.5);
-                    ui.set_keyboard_focus_here();
-                }
-                
-                ui.selectable_config(&level.display_name)
-                    .selected(level.is_selected)
-                    .flags(SelectableFlags::SPAN_ALL_COLUMNS)
-                    .build();
-                
-                if !ui.is_item_visible() {
-                    continue;
-                }
-                
-                let Some(metrics) = &level.metrics else { continue };
-                let _font = ui.push_font(ex.fonts.mono);
-                for metric in metric_columns {
-                    ui.table_next_column();
-                    let cell_text =
-                        if state.show_percentages {
-                            let percent = metrics.percent(metric, state.flags);
-                            percent_to_string(percent)
-                        }
-                        else {
-                            let count = metrics.count(metric, state.flags);
-                            count.to_string()
-                        };
-                    let [width, _] = ui.calc_text_size(&cell_text);
-                    ui.align_next_item_right(width);
-                    ui.text(cell_text);
-                }
+                let cell_text =
+                    if state.show_percentages {
+                        let percent = metrics.percent(metric, state.flags);
+                        percent_to_string(percent)
+                    }
+                    else {
+                        let count = metrics.count(metric, state.flags);
+                        count.to_string()
+                    };
+                let [width, _] = ui.calc_text_size(&cell_text);
+                ui.align_next_item_right(width);
+                ui.text(cell_text);
             }
-            
-            multi_select.end().apply_requests_indexed(&mut state.levels);
-        });
-    }
+        }
+        
+        multi_select.end().apply_requests_indexed(&mut state.levels);
+    });
+    
+    text_centered(ui, "F1: Toggle tooltips");
 }
 
 fn count_screens(level: &mut LevelListItem) {
@@ -405,6 +442,41 @@ fn compare_level_list_items(
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal
     }
+}
+
+fn calc_sort_arrow_width(ui: &Ui) -> f32 {
+    f32::floor(
+        ui.current_font_size() * 0.65
+        + unsafe { ui.style().frame_padding()[0] }
+    )
+}
+
+fn measure_columns(ui: &Ui, fonts: &Fonts) -> [f32; N_METRIC_COLS] {
+    let arrow_width = calc_sort_arrow_width(ui);
+    let max_count_width = {
+        let _font = ui.push_font(fonts.mono);
+        ui.calc_text_size("9999999")[0]
+    };
+    let mut col_widths = [0f32; N_METRIC_COLS];
+    
+    for (i, metric) in TABLE_METRIC_COLS.iter().enumerate() {
+        let label_normal = match metric.tooltip() {
+            Some(_) => Cow::from(format!("{metric} {TOOLTIP_SYMBOL}")),
+            None => Cow::from(metric.display()),
+        };
+        let width_normal = ui.calc_text_size(&label_normal)[0];
+        
+        let metric_inverted = metric.inverted();
+        let label_inverted = match metric.tooltip() {
+            Some(_) => Cow::from(format!("{metric_inverted} {TOOLTIP_SYMBOL}")),
+            None => Cow::from(metric_inverted.display()),
+        };
+        let width_inverted = ui.calc_text_size(&label_inverted)[0];
+        
+        col_widths[i] = max_count_width.max(width_normal).max(width_inverted) + arrow_width;
+    }
+    
+    col_widths
 }
 
 impl LevelList {

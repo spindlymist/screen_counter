@@ -7,14 +7,16 @@ mod screens {
     pub mod startup;
 }
 mod analysis;
+mod metrics;
 mod bank_data;
 mod convert;
+mod tooltips;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use imgui_app::{dear_imgui_rs, imgui_init, platform_init, renderer_init, run};
-use dear_imgui_rs::{Condition, StyleVar, WindowFlags};
+use dear_imgui_rs::{Condition, Key, StyleColor, WindowFlags};
 
 use libks::editions::is_ks_dir;
 use screens::*;
@@ -34,18 +36,31 @@ fn main() -> Result<()> {
     
     let mut app = init_app();
     let window_size = match &app.screen {
-        Screen::SingleLevel(_) => (640, 260),
+        Screen::SingleLevel(_) => (680, 260),
         _ => (1024, 768),
     };
     let platform = platform_init("Screen Counter", window_size)?;
     let renderer = renderer_init(&platform.window, platform.window.size())?;
-    let imgui = imgui_init(platform, renderer);
+    let mut imgui = imgui_init(platform, renderer);
+    
+    // Global style config
+    {
+        let style = imgui.imgui.style_mut();
+        style.set_window_padding([8.0, 8.0]);
+        style.set_window_border_size(0.0);
+        style.set_color(StyleColor::PopupBg, {
+            let mut color = style.color(StyleColor::PopupBg);
+            color[3] = 1.0;
+            color
+        });
+    }
     
     run(imgui, |ui, ex| {
         let (width, height) = ex.window.size();
-        let _window_padding = ui.push_style_var(StyleVar::WindowPadding([8.0, 8.0]));
-        let _window_border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
-        ui.push_font_with_size(None, 19.0);
+        
+        if ui.is_key_pressed(Key::F1) {
+            unsafe { widgets::HIDE_TOOLTIPS = !widgets::HIDE_TOOLTIPS; }
+        }
         
         ui.window("Main")
             .position([0.0, 0.0], Condition::Always)
@@ -58,8 +73,6 @@ fn main() -> Result<()> {
                 Screen::SingleLevel(state) => single_level::build_ui(state, ui, ex),
             }
         });
-        
-        unsafe { dear_imgui_rs::sys::igPopFont(); }
     });
 
     Ok(())
