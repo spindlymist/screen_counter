@@ -6,7 +6,7 @@ use imgui_app::dear_imgui_rs::{TableFlags, TableSizingPolicy, Ui};
 use libks::{knytt_bin::KnyttBinHeader, map_bin::parse_map_gzipped};
 
 use crate::{
-    analysis::{AnalysisFlags, detailed_metrics_from_file, detailed_metrics_from_screen_data, parse_ocos},
+    analysis::{AnalysisFlags, detailed_metrics_from_file, detailed_metrics_from_screen_data, normalize_screen_data, parse_ocos},
     metrics::{LevelMetrics, Metric},
     tooltips::*,
     widgets::{error_display_with_headline, text_centered, tooltip_wrapped},
@@ -222,7 +222,8 @@ fn count_screens(source: &Source) -> Result<LevelMetrics> {
             };
             
             read_from_knytt_bin(&mut reader, &mut buffer, &header_map_bin)?;
-            let (screens, _) = parse_map_gzipped(buffer.as_slice())?;
+            let (mut screens, _) = parse_map_gzipped(buffer.as_slice())?;
+            normalize_screen_data(&mut screens);
             
             let ocos =
                 if let Some(header_world_ini) = header_world_ini {

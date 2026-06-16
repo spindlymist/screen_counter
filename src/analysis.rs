@@ -46,8 +46,21 @@ impl<'a> From<&'a ScreenData> for ScreenSignature<'a> {
     }
 }
 
+pub fn normalize_screen_data(screens: &mut [ScreenData]) {
+    for screen in screens {
+        for LayerData(layer) in &mut screen.layers {
+            for tile in layer {
+                if tile.1 == 0 {
+                    tile.0 = 0;
+                }
+            }
+        }
+    }
+}
+
 pub fn detailed_metrics_from_file(path: &Path) -> Result<LevelMetrics> {
-    let screens = parse_map_file(path)?;
+    let mut screens = parse_map_file(path)?;
+    normalize_screen_data(&mut screens);
     
     let ini_path = path.with_file_name("World.ini");
     let ocos =
