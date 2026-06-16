@@ -71,7 +71,10 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
         State::Enumerating { ks_path } => {
             let worlds_dir = ks_path.join("Worlds");
             match list_levels(&worlds_dir) {
-                Ok(levels) => {
+                Ok(mut levels) => {
+                    if let Some(level) = levels.first_mut() {
+                        level.is_selected = true;
+                    }
                     let col_widths = measure_columns(ui, &ex.fonts);
                     let browsing_state = BrowsingState {
                         levels,
@@ -135,7 +138,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
     }
     
     ui.same_line();
-    if ui.button("Count filtered") {
+    if ui.button("Count all") {
         for level in &mut state.levels {
             if level.is_visible {
                 count_screens(level);
