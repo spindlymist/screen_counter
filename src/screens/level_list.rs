@@ -5,18 +5,19 @@ use dear_imgui_rs::{
     Key,
     MultiSelectIndexStorage,
     MultiSelectFlags,
+    MultiSelectUserData,
     SelectableFlags,
     StyleColor,
     StyleVar,
     TableColumnFlags,
     TableColumnSetup,
+    TableColumnUserData,
     TableColumnWidth,
     TableFlags,
     TableSizingPolicy,
     Ui,
     table::SortDirection
 };
-use dear_imgui_rs::sys as dear_imgui_sys;
 
 use crate::{
     analysis::{AnalysisFlags, detailed_metrics_from_file},
@@ -245,7 +246,7 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
             flags: TableColumnFlags::NONE,
             width: Some(TableColumnWidth::Stretch(0.0)),
             indent: None,
-            user_id: None,
+            user_data: TableColumnUserData::default()
         });
     
     for (i, column) in metric_cols.iter().enumerate() {
@@ -301,62 +302,58 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                     });
                 }
             };
-            specs.clear_dirty();
+            specs.clear_dirty(ui);
         }
         
-        let mut multi_select = ui.begin_multi_select_raw(
+        ui.with_multi_select(
             MultiSelectFlags::CLEAR_ON_ESCAPE,
             None,
             state.levels.len(),
-        );
-        multi_select.apply_begin_requests_indexed(&mut state.levels);
-        
-        for (i, level) in state.levels.iter().enumerate() {
-            if !level.is_visible {
-                continue;
-            }
-            
-            ui.table_next_row();
-            ui.table_next_column();
-            
-            unsafe {
-                dear_imgui_sys::igSetNextItemSelectionUserData(i as dear_imgui_sys::ImGuiSelectionUserData);
-            }
-            
-            if scroll_to == Some(i) {
-                ui.set_scroll_here_y(0.5);
-                ui.set_keyboard_focus_here();
-            }
-            
-            ui.selectable_config(&level.display_name)
-                .selected(level.is_selected)
-                .flags(SelectableFlags::SPAN_ALL_COLUMNS)
-                .build();
-            
-            if !ui.is_item_visible() {
-                continue;
-            }
-            
-            let Some(metrics) = &level.metrics else { continue };
-            let _font = ui.push_font(ex.fonts.mono);
-            for metric in metric_cols {
-                ui.table_next_column();
-                let cell_text =
-                    if state.show_percentages {
-                        let percent = metrics.percent(metric, state.flags);
-                        percent_to_string(percent)
+            |multi_select| {
+                multi_select.apply_begin_requests_indexed(&mut state.levels);
+                
+                for (i, level) in state.levels.iter().enumerate() {
+                    if !level.is_visible {
+                        continue;
                     }
-                    else {
-                        let count = metrics.count(metric, state.flags);
-                        count.to_string()
-                    };
-                let [width, _] = ui.calc_text_size(&cell_text);
-                ui.align_next_item_right(width);
-                ui.text(cell_text);
-            }
-        }
-        
-        multi_select.end().apply_requests_indexed(&mut state.levels);
+                    
+                    ui.table_next_row();
+                    ui.table_next_column();
+                    multi_select.set_next_item_selection_user_data(i as MultiSelectUserData);
+                    
+                    if scroll_to == Some(i) {
+                        ui.set_scroll_here_y(0.5);
+                        ui.set_keyboard_focus_here();
+                    }
+                    
+                    ui.selectable_config(&level.display_name)
+                        .selected(level.is_selected)
+                        .flags(SelectableFlags::SPAN_ALL_COLUMNS)
+                        .build();
+                    
+                    if !ui.is_item_visible() {
+                        continue;
+                    }
+                    
+                    let Some(metrics) = &level.metrics else { continue };
+                    let _font = ui.push_font(ex.fonts.mono);
+                    for metric in metric_cols {
+                        ui.table_next_column();
+                        let cell_text =
+                            if state.show_percentages {
+                                let percent = metrics.percent(metric, state.flags);
+                                percent_to_string(percent)
+                            }
+                            else {
+                                let count = metrics.count(metric, state.flags);
+                                count.to_string()
+                            };
+                        let [width, _] = ui.calc_text_size(&cell_text);
+                        ui.align_next_item_right(width);
+                        ui.text(cell_text);
+                    }
+                }
+            }).apply_requests_indexed(&mut state.levels);
     });
     
     text_centered(ui, "F1: Toggle tooltips");

@@ -7,7 +7,7 @@ edition = "2024"
 anyhow = "1.0.100"
 bitflags = { version = "2.13.0", features = ["std"] }
 env_logger = "0.11.8"
-imgui_app = { git = "https://github.com/spindlymist/imgui_app", branch = "new-imgui-bindings" }
+imgui_app = { git = "https://github.com/spindlymist/imgui_app" }
 libks = { git = "https://github.com/spindlymist/libks", features = ["fractional-coords"] }
 libks_ini = { git = "https://github.com/spindlymist/libks" }
 

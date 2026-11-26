@@ -39,7 +39,7 @@ fn main() -> Result<()> {
         Screen::SingleLevel(_) => (680, 260),
         _ => (1024, 768),
     };
-    let platform = platform_init("Screen Counter", window_size)?;
+    let platform = platform_init("Screen Counter", window_size, false)?;
     let renderer = renderer_init(&platform.window, platform.window.size())?;
     let mut imgui = imgui_init(platform, renderer);
     
@@ -73,6 +73,8 @@ fn main() -> Result<()> {
                 Screen::SingleLevel(state) => single_level::build_ui(state, ui, ex),
             }
         });
+        
+        imgui_app::Task::None
     });
 
     Ok(())

@@ -1,4 +1,3 @@
-use imgui_app::ImguiExt;
 use imgui_app::dear_imgui_rs::Ui;
 
 pub static mut HIDE_TOOLTIPS: bool = false;
@@ -41,8 +40,7 @@ pub fn tooltip_wrapped(ui: &Ui, text: &str, mut max_width: f32) {
     let expected_window_width = text_width_unwrapped + window_padding_width;
     
     if expected_window_width > max_width {
-        let [text_width_wrapped, _] = ui.current_font()
-            .calc_text_size(ui.current_font_size(), max_width, max_width, text);
+        let [text_width_wrapped, _] = ui.calc_text_size_with_opts(text, false, max_width);
         let window_width = text_width_wrapped + window_padding_width;
         unsafe {
             let window_size = ImVec2_c::from([window_width, 0.0]);
