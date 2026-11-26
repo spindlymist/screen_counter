@@ -11,6 +11,7 @@ mod metrics;
 mod bank_data;
 mod convert;
 mod tooltips;
+mod prefs;
 
 use std::path::{Path, PathBuf};
 
@@ -20,9 +21,12 @@ use dear_imgui_rs::{Condition, Key, StyleColor, WindowFlags};
 
 use libks::editions::is_ks_dir;
 use screens::*;
+use prefs::{Preferences, load_preferences, save_preferences};
+use widgets::{are_tooltips_enabled, set_tooltips_enabled, toggle_tooltips};
 
 struct App {
     screen: Screen,
+    prefs: Preferences
 }
 
 enum Screen {
@@ -55,11 +59,14 @@ fn main() -> Result<()> {
         });
     }
     
+    set_tooltips_enabled(app.prefs.show_tooltips);
+    
     run(imgui, |ui, ex| {
         let (width, height) = ex.window.size();
         
         if ui.is_key_pressed(Key::F1) {
-            unsafe { widgets::HIDE_TOOLTIPS = !widgets::HIDE_TOOLTIPS; }
+            toggle_tooltips();
+            app.prefs.show_tooltips = are_tooltips_enabled();
         }
         
         ui.window("Main")
@@ -76,6 +83,8 @@ fn main() -> Result<()> {
         
         imgui_app::Task::None
     });
+    
+    let _ = save_preferences(&app.prefs);
 
     Ok(())
 }
@@ -124,8 +133,11 @@ fn init_app() -> App {
         }
     };
     
+    let prefs = load_preferences().unwrap_or_default();
+    
     App {
-        screen
+        screen,
+        prefs
     }
 }
 

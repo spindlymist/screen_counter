@@ -1,7 +1,5 @@
 use imgui_app::dear_imgui_rs::Ui;
 
-pub static mut HIDE_TOOLTIPS: bool = false;
-
 pub fn text_centered<S: AsRef<str>>(ui: &Ui, text: S) {
     let avail_width = ui.content_region_avail()[0];
     let text_width = ui.calc_text_size(text.as_ref())[0];
@@ -24,10 +22,24 @@ pub fn error_display_with_headline(ui: &Ui, headline: &str, err: &anyhow::Error)
     }
 }
 
+static mut SHOW_TOOLTIPS: bool = false;
+
+pub fn set_tooltips_enabled(enabled: bool) {
+    unsafe { SHOW_TOOLTIPS = enabled; }
+}
+
+pub fn toggle_tooltips() {
+    unsafe { SHOW_TOOLTIPS = !SHOW_TOOLTIPS; }
+}
+
+pub fn are_tooltips_enabled() -> bool {
+    unsafe { SHOW_TOOLTIPS }
+}
+
 pub fn tooltip_wrapped(ui: &Ui, text: &str, mut max_width: f32) {
     use imgui_app::dear_imgui_rs::sys::{self, ImVec2_c};
     
-    if unsafe { HIDE_TOOLTIPS } {
+    if unsafe { !SHOW_TOOLTIPS } {
         return;
     }
     
