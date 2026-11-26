@@ -39,11 +39,7 @@ fn main() -> Result<()> {
     env_logger::init();
     
     let mut app = init_app();
-    let window_size = match &app.screen {
-        Screen::SingleLevel(_) => (680, 290),
-        _ => (1024, 768),
-    };
-    let platform = platform_init("Screen Counter", window_size, false)?;
+    let platform = platform_init("Screen Counter", (1024, 768), false)?;
     let renderer = renderer_init(&platform.window, platform.window.size())?;
     let mut imgui = imgui_init(platform, renderer);
     
@@ -95,7 +91,6 @@ fn main() -> Result<()> {
         }
         
         let menu_bar_height = ui.text_line_height() + unsafe { 2.0 * ui.style().frame_padding()[1] };
-        println!("{menu_bar_height}");
         let window_width = ex.window.size().0 as f32;
         let window_height = ex.window.size().1 as f32;
         

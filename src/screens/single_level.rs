@@ -24,6 +24,7 @@ pub enum State {
         file_name: String,
         metrics: LevelMetrics,
         flags: AnalysisFlags,
+        content_height: f32,
         table_width: f32,
         col_widths: [f32; N_TABLE_COLS],
     },
@@ -72,16 +73,26 @@ const TABLE_ROWS: [Metric; N_TABLE_ROWS] = [
 ];
 
 pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
+    const TITLE_FONT_SIZE: f32 = 24.0;
+    
     match state {
         State::Processing { source } => {
             match count_screens(source) {
                 Ok(metrics) => {
                     let flags = AnalysisFlags::IgnoreLiquids;
-                    let (table_width, col_widths) = measure_table(ui, &ex.fonts);
+                    let (table_width, table_height, col_widths) = measure_table(ui, &ex.fonts);
+                    let item_spacing_y = unsafe { ui.style().item_spacing()[1] };
+                    let content_height =
+                        TITLE_FONT_SIZE
+                        + item_spacing_y
+                        + table_height
+                        + item_spacing_y
+                        + ui.frame_height();
                     *state = State::Report {
                         file_name: source.file_name(),
                         metrics,
                         flags,
+                        content_height,
                         table_width,
                         col_widths,
                     };
@@ -98,8 +109,17 @@ pub fn build_ui(state: &mut State, ui: &Ui, ex: imgui_app::Extras) {
             text_centered(ui, file_name);
             error_display_with_headline(ui, "An error occurred while processing the file:", error);
         }
-        State::Report { file_name, metrics, flags, table_width, col_widths } => {
-            text_centered(ui, file_name);
+        State::Report { file_name, metrics, flags, content_height, table_width, col_widths } => {
+            let avail_height = ui.content_region_avail_height();
+            if *content_height < avail_height {
+                let new_cursor_y = (ui.cursor_pos_y() + (avail_height - *content_height) / 2.0).round();
+                ui.set_cursor_pos_y(new_cursor_y);
+            }
+            
+            {
+                let _font = ui.push_font_with_size(None, TITLE_FONT_SIZE);
+                text_centered(ui, file_name);
+            }
             
             ui.align_next_item_center(*table_width);
             let _table_alignment_group = ui.begin_group();
@@ -277,7 +297,7 @@ fn table_row_label(index: usize) -> Cow<'static, str> {
     }
 }
 
-fn measure_table(ui: &Ui, fonts: &Fonts) -> (f32, [f32; N_TABLE_COLS]) {
+fn measure_table(ui: &Ui, fonts: &Fonts) -> (f32, f32, [f32; N_TABLE_COLS]) {
     // Measure Category column
     let mut max_width_category = ui.calc_text_size(TABLE_COLS[0].0)[0];
     for i in 0..N_TABLE_ROWS {
@@ -323,7 +343,10 @@ fn measure_table(ui: &Ui, fonts: &Fonts) -> (f32, [f32; N_TABLE_COLS]) {
     let total_width_of_padding = N_TABLE_COLS as f32 * 2.0 * unsafe { ui.style().cell_padding()[0] };
     let table_width = total_width_of_columns + total_width_of_borders + total_width_of_padding;
     
-    (table_width, col_widths)
+    let table_row_height = ui.text_line_height() + unsafe { 2.0 * ui.style().cell_padding()[1] };
+    let table_height = (N_TABLE_ROWS + 1) as f32 * table_row_height + 2.0;
+    
+    (table_width, table_height, col_widths)
 }
 
 impl Source {
