@@ -40,7 +40,7 @@ fn main() -> Result<()> {
     
     let mut app = init_app();
     let window_size = match &app.screen {
-        Screen::SingleLevel(_) => (680, 260),
+        Screen::SingleLevel(_) => (680, 290),
         _ => (1024, 768),
     };
     let platform = platform_init("Screen Counter", window_size, false)?;
@@ -57,21 +57,51 @@ fn main() -> Result<()> {
             color[3] = 1.0;
             color
         });
+        style.set_frame_rounding(2.0);
     }
     
     set_tooltips_enabled(app.prefs.show_tooltips);
     
     run(imgui, |ui, ex| {
-        let (width, height) = ex.window.size();
+        let mut want_toggle_tooltips = false;
+        let mut want_exit = false;
         
         if ui.is_key_pressed(Key::F1) {
+            want_toggle_tooltips = true;
+        }
+        
+        if let Some(_token) = ui.begin_main_menu_bar() {
+            if let Some(_token) = ui.begin_menu("File") {
+                if ui.menu_item("Exit") {
+                    want_exit = true;
+                }
+            }
+            if let Some(_token) = ui.begin_menu("Help") {
+                ui.menu_item_toggle_with_shortcut(
+                    "Show tooltips",
+                    "F1",
+                    &mut are_tooltips_enabled(),
+                    true
+                );
+                if ui.is_item_edited() {
+                    want_toggle_tooltips = true;
+                }
+            }
+        }
+        
+        if want_toggle_tooltips {
             toggle_tooltips();
             app.prefs.show_tooltips = are_tooltips_enabled();
         }
         
+        let menu_bar_height = ui.text_line_height() + unsafe { 2.0 * ui.style().frame_padding()[1] };
+        println!("{menu_bar_height}");
+        let window_width = ex.window.size().0 as f32;
+        let window_height = ex.window.size().1 as f32;
+        
         ui.window("Main")
-            .position([0.0, 0.0], Condition::Always)
-            .size([width as f32, height as f32], Condition::Always)
+            .position([0.0, menu_bar_height], Condition::Always)
+            .size([window_width, window_height - menu_bar_height], Condition::Always)
             .flags(WindowFlags::NO_TITLE_BAR | WindowFlags::NO_MOVE | WindowFlags::NO_RESIZE)
         .build(|| {
             match &mut app.screen {
@@ -81,7 +111,12 @@ fn main() -> Result<()> {
             }
         });
         
-        imgui_app::Task::None
+        if want_exit {
+            imgui_app::Task::Exit
+        }
+        else {
+            imgui_app::Task::None
+        }
     });
     
     let _ = save_preferences(&app.prefs);

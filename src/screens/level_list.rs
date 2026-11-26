@@ -8,7 +8,6 @@ use dear_imgui_rs::{
     MultiSelectUserData,
     SelectableFlags,
     StyleColor,
-    StyleVar,
     TableColumnFlags,
     TableColumnSetup,
     TableColumnUserData,
@@ -23,7 +22,7 @@ use crate::{
     analysis::{AnalysisFlags, detailed_metrics_from_file},
     metrics::{LevelMetrics, Metric},
     tooltips::*,
-    widgets::{error_display_with_headline, text_centered, tooltip_wrapped},
+    widgets::{error_display_with_headline, tooltip_wrapped},
 };
 
 pub enum State {
@@ -112,9 +111,7 @@ const TABLE_METRIC_COLS: [Metric; 4] = [
 ];
 const N_METRIC_COLS: usize = TABLE_METRIC_COLS.len();
 
-pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extras) {  
-    let _rounding = ui.push_style_var(StyleVar::FrameRounding(2.0));
-    
+pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extras) {
     // Filter input
     {
         let mut hint_color = ui.style_color(StyleColor::Text);
@@ -234,13 +231,10 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
     
     // Table
     const N_TABLE_COLS: usize = 2;
-    let table_height = ui.get_content_region_avail()[1] - unsafe {
-        ui.style().item_spacing()[1] + ui.text_line_height()
-    };
     let mut table_builder = ui.table("##LevelsTable")
         .flags(TableFlags::SORTABLE | TableFlags::BORDERS | TableFlags::SCROLL_Y)
         .sizing_policy(TableSizingPolicy::FixedFit)
-        .outer_size([-1.0, table_height])
+        .outer_size([-1.0, -1.0])
         .add_column(TableColumnSetup {
             name: "Level",
             flags: TableColumnFlags::NONE,
@@ -355,8 +349,6 @@ pub fn build_browsing_ui(state: &mut BrowsingState, ui: &Ui, ex: imgui_app::Extr
                 }
             }).apply_requests_indexed(&mut state.levels);
     });
-    
-    text_centered(ui, "F1: Toggle tooltips");
 }
 
 fn count_screens(level: &mut LevelListItem) {
