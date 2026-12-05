@@ -181,6 +181,10 @@ fn calc_screen_metrics(screen: &ScreenData, ocos: &HashMap<Tile, Tile>) -> Scree
             ObjectKind::Solid => has_solid_objects = true,
             ObjectKind::Interactive => has_interactive_objects = true,
             ObjectKind::Harmful => has_harmful_objects = true,
+            ObjectKind::HarmfulSolid => {
+                has_solid_objects = true;
+                has_harmful_objects = true;
+            }
             ObjectKind::LiquidSolid => has_solid_liquids = true,
             ObjectKind::LiquidHarmful => has_harmful_liquids = true,
             ObjectKind::Custom => {},
@@ -221,7 +225,9 @@ fn classify_object(tile: &Tile, ocos: &HashMap<Tile, Tile>) -> ObjectKind {
         Tile(10, 9..BANK10_LEN) => ObjectKind::Other,
         Tile(11, i @ 1..BANK11_LEN) => BANK11[*i as usize],
         Tile(12, i @ 1..BANK12_LEN) => BANK12[*i as usize],
-        Tile(13, 1..BANK13_LEN) => ObjectKind::Harmful,
+        Tile(13, 1..6) => ObjectKind::Harmful,
+        Tile(13, 6) => ObjectKind::HarmfulSolid,
+        Tile(13, 7..BANK13_LEN) => ObjectKind::Harmful,
         Tile(14, i @ 1..BANK14_LEN) => BANK14[*i as usize],
         Tile(15, i @ 1..BANK15_LEN) => BANK15[*i as usize],
         Tile(16, i @ 1..BANK16_LEN) => BANK16[*i as usize],

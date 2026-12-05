@@ -8,6 +8,7 @@ pub enum ObjectKind {
     Solid,
     Interactive,
     Harmful,
+    HarmfulSolid,
     LiquidSolid,
     LiquidHarmful,
     Custom,
