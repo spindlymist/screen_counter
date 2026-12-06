@@ -339,7 +339,7 @@ fn measure_table(ui: &Ui, fonts: &Fonts) -> (f32, f32, [f32; N_TABLE_COLS]) {
     ];
     
     let total_width_of_columns: f32 = col_widths.iter().map(|f| *f).sum();
-    let total_width_of_borders = (N_TABLE_COLS + 1) as f32 * unsafe { ui.style().frame_border_size() };
+    let total_width_of_borders = (N_TABLE_COLS - 1) as f32 + 2.0;
     let total_width_of_padding = N_TABLE_COLS as f32 * 2.0 * unsafe { ui.style().cell_padding()[0] };
     let table_width = total_width_of_columns + total_width_of_borders + total_width_of_padding;
     

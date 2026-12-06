@@ -39,7 +39,11 @@ fn main() -> Result<()> {
     env_logger::init();
     
     let mut app = init_app();
-    let platform = platform_init("Screen Counter", (1024, 768), false)?;
+    let window_size = match app.screen {
+        Screen::SingleLevel(_) => (650, 300),
+        _ => (1024, 768)
+    };
+    let platform = platform_init("Screen Counter", window_size, false)?;
     let renderer = renderer_init(&platform.window, platform.window.size())?;
     let mut imgui = imgui_init(platform, renderer);
     
